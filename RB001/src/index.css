@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');
+
+:root {
+  --emerald: #0F3D2E;
+  --emerald-light: #1A5C45;
+  --emerald-soft: #143D2F;
+  --gold: #C9A86A;
+  --gold-light: #E8C99A;
+  --gold-soft: #D4B98A;
+  --ivory: #FFFBF0;
+  --cream: #FFF8E8;
+  --champagne: #F5E6C8;
+  --leopard: #8B5A2B;
+}
+
+* { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.font-display { font-family: 'Cormorant Garamond', serif; }
+.font-serif-display { font-family: 'Instrument Serif', serif; }
+
+.glass {
+  background: rgba(255, 251, 240, 0.72);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(201, 168, 106, 0.18);
+}
+.glass-dark {
+  background: rgba(15, 61, 46, 0.78);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  border: 1px solid rgba(201, 168, 106, 0.15);
+}
+.glass-card {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(201, 168, 106, 0.12);
+  box-shadow: 0 8px 32px rgba(15, 61, 46, 0.08), 0 1px 0 rgba(255,255,255,0.6) inset;
+}
+.leopard-gradient {
+  background: linear-gradient(135deg, #0F3D2E 0%, #1A5C45 50%, #0F3D2E 100%);
+}
+.gold-gradient {
+  background: linear-gradient(135deg, #C9A86A 0%, #E8C99A 50%, #C9A86A 100%);
+}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #C9A86A; border-radius: 99px; }
+::-webkit-scrollbar-track { background: #FFFBF0; }
+
+/* Focus styles for a11y */
+*:focus-visible { outline: 2px solid #C9A86A; outline-offset: 2px; }

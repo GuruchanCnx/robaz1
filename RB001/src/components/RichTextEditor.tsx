@@ -1,0 +1,87 @@
+import { useRef, useState } from 'react'
+import { Bold, Italic, Underline, List, ListOrdered, Link2, Image as ImageIcon, Heading1, Heading2, Quote, Undo2, Loader2, X } from 'lucide-react'
+
+export default function RichTextEditor({ value, onChange, onImageUpload }: { value: string, onChange: (v:string)=>void, onImageUpload?: (url:string)=>void }){
+  const editorRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+
+  const exec = (cmd:string, val?:string) => {
+    document.execCommand(cmd, false, val)
+    if(editorRef.current) onChange(editorRef.current.innerHTML)
+  }
+
+  const handleInput = () => {
+    if(editorRef.current) onChange(editorRef.current.innerHTML)
+  }
+
+  const handleImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if(!file) return
+    setUploading(true)
+    try{
+      const reader = new FileReader()
+      reader.onload = async () => {
+        const base64 = (reader.result as string).split(',')[1]
+        const res = await fetch('/api/upload', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ fileName: file.name, fileBase64: base64, contentType: file.type }) })
+        const data = await res.json()
+        if(data.url){
+          document.execCommand('insertImage', false, data.url)
+          if(editorRef.current) onChange(editorRef.current.innerHTML)
+          onImageUpload?.(data.url)
+        } else {
+          // fallback to local preview
+          const localUrl = URL.createObjectURL(file)
+          document.execCommand('insertImage', false, localUrl)
+          if(editorRef.current) onChange(editorRef.current.innerHTML)
+        }
+        setUploading(false)
+      }
+      reader.readAsDataURL(file)
+    }catch{ setUploading(false) }
+    if(fileRef.current) fileRef.current.value=''
+  }
+
+  const insertLink = () => {
+    const url = prompt('Enter URL:')
+    if(url) exec('createLink', url)
+  }
+
+  const btn = "w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#FFFBF0] border border-transparent hover:border-[#C9A86A]/20 transition text-[#0F3D2E]"
+
+  return (
+    <div className="border border-[#C9A86A]/20 rounded-2xl overflow-hidden bg-white">
+      <div className="flex flex-wrap items-center gap-1 p-2 bg-[#FFFBF0] border-b border-[#C9A86A]/15">
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('bold')}} className={btn} aria-label="Bold"><Bold size={14}/></button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('italic')}} className={btn} aria-label="Italic"><Italic size={14}/></button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('underline')}} className={btn} aria-label="Underline"><Underline size={14}/></button>
+        <span className="w-px h-6 bg-[#C9A86A]/20 mx-1"/>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('formatBlock','<h2>')}} className={btn} aria-label="Heading 1"><Heading1 size={14}/></button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('formatBlock','<h3>')}} className={btn} aria-label="Heading 2"><Heading2 size={14}/></button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('formatBlock','<blockquote>')}} className={btn} aria-label="Quote"><Quote size={14}/></button>
+        <span className="w-px h-6 bg-[#C9A86A]/20 mx-1"/>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('insertUnorderedList')}} className={btn} aria-label="Bullet list"><List size={14}/></button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('insertOrderedList')}} className={btn} aria-label="Ordered list"><ListOrdered size={14}/></button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); insertLink()}} className={btn} aria-label="Link"><Link2 size={14}/></button>
+        <button type="button" onClick={()=>fileRef.current?.click()} className={btn} aria-label="Upload image">
+          {uploading ? <Loader2 size={14} className="animate-spin"/> : <ImageIcon size={14}/>}
+        </button>
+        <button type="button" onMouseDown={e=>{e.preventDefault(); exec('undo')}} className={btn} aria-label="Undo"><Undo2 size={14}/></button>
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleImage} />
+        <span className="ml-auto text-[10px] tracking-widest font-semibold text-[#8B7355] hidden sm:block">RICH TEXT • PHOTO UPLOAD ENABLED</span>
+      </div>
+      <div
+        ref={editorRef}
+        contentEditable
+        onInput={handleInput}
+        dangerouslySetInnerHTML={{__html: value}}
+        className="min-h-[160px] p-4 text-sm leading-6 focus:outline-none prose prose-sm max-w-none [&_img]:rounded-xl [&_img]:my-3 [&_img]:max-h-64 [&_img]:object-cover [&_h2]:font-display [&_h2]:text-lg [&_h2]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:border-[#C9A86A] [&_blockquote]:pl-3 [&_blockquote]:italic [&_a]:text-[#0F3D2E] [&_a]:underline"
+        aria-label="Rich text editor"
+        style={{minHeight:160}}
+      />
+      <div className="px-3 py-2 bg-[#FFFBF0]/60 border-t border-[#C9A86A]/10 text-[11px] text-[#8B7355] flex items-center gap-2">
+        <ImageIcon size={12} className="text-[#C9A86A]"/> Click <span className="font-semibold text-[#0F3D2E]">image icon</span> to upload photos — stored in Supabase & inserted inline. Edit any text directly.
+      </div>
+    </div>
+  )
+}
