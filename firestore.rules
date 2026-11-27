@@ -1,0 +1,267 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'banheruka@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['slug', 'label_en', 'sort_order'])
+        && data.keys().hasOnly(['slug', 'label_en', 'label_th', 'label_fr', 'sort_order'])
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 50 && data.slug.matches('^[a-z0-9_\\-]+$')
+        && data.label_en is string && data.label_en.size() >= 1 && data.label_en.size() <= 100
+        && (!('label_th' in data) || (data.label_th is string && data.label_th.size() <= 100))
+        && (!('label_fr' in data) || (data.label_fr is string && data.label_fr.size() <= 100))
+        && data.sort_order is int && data.sort_order >= 0 && data.sort_order <= 1000;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['title_en', 'price_thb', 'category', 'image', 'origin', 'stock', 'featured', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title_en', 'title_th', 'title_fr',
+          'description_en', 'description_th', 'description_fr',
+          'price_thb', 'category', 'image', 'images',
+          'origin', 'stock', 'badge', 'featured',
+          'createdAt', 'updatedAt'
+        ])
+        && data.title_en is string && data.title_en.size() >= 1 && data.title_en.size() <= 200
+        && (!('title_th' in data) || (data.title_th is string && data.title_th.size() <= 200))
+        && (!('title_fr' in data) || (data.title_fr is string && data.title_fr.size() <= 200))
+        && (!('description_en' in data) || (data.description_en is string && data.description_en.size() <= 20000))
+        && (!('description_th' in data) || (data.description_th is string && data.description_th.size() <= 20000))
+        && (!('description_fr' in data) || (data.description_fr is string && data.description_fr.size() <= 20000))
+        && data.price_thb is number && data.price_thb >= 0 && data.price_thb <= 100000000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50 && data.category.matches('^[a-z0-9_\\-]+$')
+        && data.image is string && data.image.size() >= 1 && data.image.size() <= 2000
+        && (!('images' in data) || (data.images is list && data.images.size() <= 12 && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 2000))))
+        && data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 120
+        && data.stock is int && data.stock >= 0 && data.stock <= 1000000
+        && (!('badge' in data) || data.badge == null || (data.badge is string && data.badge.size() <= 50))
+        && data.featured is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'userId', 'customer_email', 'items', 'subtotal_thb', 'donation_thb',
+          'total_thb', 'currency', 'status', 'shipping_country', 'payment_method',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'customer_email', 'items', 'subtotal_thb', 'donation_thb',
+          'total_thb', 'currency', 'status', 'shipping_country', 'payment_method',
+          'shopify_order_id', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.customer_email is string && data.customer_email.size() >= 3 && data.customer_email.size() <= 254
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal_thb is number && data.subtotal_thb >= 0 && data.subtotal_thb <= 100000000
+        && data.donation_thb is number && data.donation_thb >= 0 && data.donation_thb <= 10000000
+        && data.total_thb is number && data.total_thb >= 0 && data.total_thb <= 100000000
+        && data.currency is string && data.currency.size() == 3 && data.currency.matches('^[A-Z]{3}$')
+        && data.status is string && data.status in ['pending', 'paid', 'fulfilled', 'cancelled']
+        && data.shipping_country is string && data.shipping_country.size() >= 1 && data.shipping_country.size() <= 100
+        && data.payment_method is string && data.payment_method in ['shopify', 'promptpay']
+        && (!('shopify_order_id' in data) || (data.shopify_order_id is string && data.shopify_order_id.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidImpactEntry(data) {
+      return data.keys().hasAll(['orderId', 'amount_thb', 'country', 'category', 'currency', 'createdAt'])
+        && data.keys().hasOnly(['orderId', 'amount_thb', 'country', 'category', 'currency', 'createdAt'])
+        && isValidId(data.orderId)
+        && data.amount_thb is number && data.amount_thb >= 0 && data.amount_thb <= 10000000
+        && data.country is string && data.country.size() >= 1 && data.country.size() <= 100
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.currency is string && data.currency.size() == 3 && data.currency.matches('^[A-Z]{3}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidKidsQuiz(data) {
+      return data.keys().hasAll(['question', 'options', 'correct_index', 'explanation', 'points'])
+        && data.keys().hasOnly(['question', 'options', 'correct_index', 'explanation', 'points'])
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 500
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6 && data.options[0] is string
+        && data.correct_index is int && data.correct_index >= 0 && data.correct_index < data.options.size()
+        && data.explanation is string && data.explanation.size() <= 1000
+        && data.points is int && data.points >= 0 && data.points <= 1000;
+    }
+
+    function isValidKidsBadge(data) {
+      return data.keys().hasAll(['name', 'icon', 'rarity', 'desc'])
+        && data.keys().hasOnly(['name', 'icon', 'rarity', 'desc'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 20
+        && data.rarity is string && data.rarity in ['Common', 'Rare', 'Epic', 'Legendary']
+        && data.desc is string && data.desc.size() <= 300;
+    }
+
+    function isValidKidsMission(data) {
+      return data.keys().hasAll(['title', 'icon', 'progress', 'reward', 'desc'])
+        && data.keys().hasOnly(['title', 'icon', 'progress', 'reward', 'desc'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 20
+        && data.progress is int && data.progress >= 0 && data.progress <= 100
+        && data.reward is string && data.reward.size() <= 100
+        && data.desc is string && data.desc.size() <= 300;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming());
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'label_en', 'label_th', 'label_fr', 'sort_order']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title_en', 'title_th', 'title_fr',
+          'description_en', 'description_th', 'description_fr',
+          'price_thb', 'category', 'image', 'images',
+          'origin', 'stock', 'badge', 'featured', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerifiedUser() && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status in ['pending', 'paid']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /impact_ledger/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidImpactEntry(incoming())
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+            getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
+          )
+        );
+      allow update: if isAdmin()
+        && isValidId(entryId)
+        && isValidImpactEntry(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['amount_thb', 'country', 'category', 'currency']);
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    match /kids_quizzes/{quizId} {
+      allow get: if isValidId(quizId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(quizId) && isValidKidsQuiz(incoming());
+      allow update: if isAdmin()
+        && isValidId(quizId)
+        && isValidKidsQuiz(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['question', 'options', 'correct_index', 'explanation', 'points']);
+      allow delete: if isAdmin() && isValidId(quizId);
+    }
+
+    match /kids_badges/{badgeId} {
+      allow get: if isValidId(badgeId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(badgeId) && isValidKidsBadge(incoming());
+      allow update: if isAdmin()
+        && isValidId(badgeId)
+        && isValidKidsBadge(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'icon', 'rarity', 'desc']);
+      allow delete: if isAdmin() && isValidId(badgeId);
+    }
+
+    match /kids_missions/{missionId} {
+      allow get: if isValidId(missionId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(missionId) && isValidKidsMission(incoming());
+      allow update: if isAdmin()
+        && isValidId(missionId)
+        && isValidKidsMission(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'icon', 'progress', 'reward', 'desc']);
+      allow delete: if isAdmin() && isValidId(missionId);
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Bold, Italic, Underline, List, ListOrdered, Link2, Image as ImageIcon, Heading1, Heading2, Quote, Undo2, Loader2, X } from 'lucide-react'
+import { Bold, Italic, Underline, List, ListOrdered, Link2, Image as ImageIcon, Heading1, Heading2, Quote, Undo2, Loader2 } from 'lucide-react'
 
 export default function RichTextEditor({ value, onChange, onImageUpload }: { value: string, onChange: (v:string)=>void, onImageUpload?: (url:string)=>void }){
   const editorRef = useRef<HTMLDivElement>(null)
@@ -80,7 +80,7 @@ export default function RichTextEditor({ value, onChange, onImageUpload }: { val
         style={{minHeight:160}}
       />
       <div className="px-3 py-2 bg-[#FFFBF0]/60 border-t border-[#C9A86A]/10 text-[11px] text-[#8B7355] flex items-center gap-2">
-        <ImageIcon size={12} className="text-[#C9A86A]"/> Click <span className="font-semibold text-[#0F3D2E]">image icon</span> to upload photos — stored in Supabase & inserted inline. Edit any text directly.
+        <ImageIcon size={12} className="text-[#C9A86A]"/> Click <span className="font-semibold text-[#0F3D2E]">image icon</span> to upload photos — inserted inline. Edit any text directly.
       </div>
     </div>
   )

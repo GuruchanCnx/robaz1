@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "Category": {
+      "title": "Category",
+      "description": "Storefront atelier category metadata for product filtering.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "label_en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "label_th": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "label_fr": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "sort_order": {
+          "type": "integer"
+        }
+      },
+      "required": ["slug", "label_en", "sort_order"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Curated luxury leopard-print product sold in the Rosette Bazaar marketplace.",
+      "type": "object",
+      "properties": {
+        "title_en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "title_th": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "title_fr": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "description_en": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "description_th": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "description_fr": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "price_thb": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "images": {
+          "type": "array"
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "stock": {
+          "type": "integer"
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title_en", "price_thb", "category", "image", "origin", "stock", "featured", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer checkout order synced with 3% conservation donation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customer_email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal_thb": {
+          "type": "number"
+        },
+        "donation_thb": {
+          "type": "number"
+        },
+        "total_thb": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 5,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "paid", "fulfilled", "cancelled"],
+          "maxLength": 20
+        },
+        "shipping_country": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "payment_method": {
+          "type": "string",
+          "enum": ["shopify", "promptpay"],
+          "maxLength": 30
+        },
+        "shopify_order_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "customer_email", "items", "subtotal_thb", "donation_thb", "total_thb", "currency", "status", "shipping_country", "payment_method", "createdAt", "updatedAt"]
+    },
+    "ImpactEntry": {
+      "title": "ImpactEntry",
+      "description": "Publicly readable conservation donation record linked atomically to an order (no PII).",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount_thb": {
+          "type": "number"
+        },
+        "country": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 5,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderId", "amount_thb", "country", "category", "currency", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin role mapping keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "KidsQuiz": {
+      "title": "KidsQuiz",
+      "description": "Educational leopard conservation quiz question for Kids Safari.",
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "options": {
+          "type": "array"
+        },
+        "correct_index": {
+          "type": "integer"
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "points": {
+          "type": "integer"
+        }
+      },
+      "required": ["question", "options", "correct_index", "explanation", "points"]
+    },
+    "KidsBadge": {
+      "title": "KidsBadge",
+      "description": "Collectible conservation badge definition for Kids Safari.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "rarity": {
+          "type": "string",
+          "enum": ["Common", "Rare", "Epic", "Legendary"],
+          "maxLength": 20
+        },
+        "desc": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": ["name", "icon", "rarity", "desc"]
+    },
+    "KidsMission": {
+      "title": "KidsMission",
+      "description": "Conservation activity mission for Kids Safari.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "progress": {
+          "type": "integer"
+        },
+        "reward": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "desc": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": ["title", "icon", "progress", "reward", "desc"]
+    }
+  },
+  "firestore": {
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Storefront category list ordered by sort_order."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Marketplace product catalog managed by admins."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer checkout orders restricted to owner and admins."
+    },
+    "/impact_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/ImpactEntry" },
+      "description": "Publicly readable 3% conservation donation ledger linked atomically to orders."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role documents keyed by Firebase UID."
+    },
+    "/kids_quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/KidsQuiz" },
+      "description": "Kids Safari quiz questions."
+    },
+    "/kids_badges/{badgeId}": {
+      "schema": { "$ref": "#/entities/KidsBadge" },
+      "description": "Kids Safari badge definitions."
+    },
+    "/kids_missions/{missionId}": {
+      "schema": { "$ref": "#/entities/KidsMission" },
+      "description": "Kids Safari conservation missions."
+    }
+  }
+}

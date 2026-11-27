@@ -2,18 +2,11 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import productsHandler from './api/products.js';
-import categoriesHandler from './api/categories.js';
-import impactHandler from './api/impact.js';
-import ordersHandler from './api/orders.js';
-import adminProductsHandler from './api/admin-products.js';
-import kidsHandler from './api/kids.js';
 import promptpayHandler from './api/promptpay.js';
-import shopifyWebhookHandler from './api/shopify-webhook.js';
 import uploadHandler from './api/upload.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
 async function startServer() {
@@ -25,7 +18,7 @@ async function startServer() {
   // Static uploads directory
   app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-  // Mount Vercel-style /api/* handlers
+  // Mount remaining utility API handlers (PromptPay & local upload)
   const mount = (route, handler) => {
     app.all(route, async (req, res, next) => {
       try {
@@ -36,20 +29,16 @@ async function startServer() {
     });
   };
 
-  mount('/api/products', productsHandler);
-  mount('/api/categories', categoriesHandler);
-  mount('/api/impact', impactHandler);
-  mount('/api/orders', ordersHandler);
-  mount('/api/admin-products', adminProductsHandler);
-  mount('/api/kids', kidsHandler);
   mount('/api/promptpay', promptpayHandler);
-  mount('/api/shopify-webhook', shopifyWebhookHandler);
   mount('/api/upload', uploadHandler);
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

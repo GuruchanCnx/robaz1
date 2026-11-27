@@ -1,28 +1,22 @@
-import { useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import { formatPrice, currencies, type CurrencyCode } from './lib/currencies'
 import { translations, type Lang } from './lib/i18n'
 import { generateReceiptPDF } from './lib/pdf'
-import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, Play, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings } from 'lucide-react'
+import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn } from 'lucide-react'
 import AdminDashboard from './components/AdminDashboard'
+import { useFirebase } from './components/FirebaseProvider'
+import {
+  createOrderWithImpactInFirestore,
+  fetchCategoriesFromFirestore,
+  fetchImpactFromFirestore,
+  fetchProductsFromFirestore,
+  type CategoryRecord,
+  type ImpactStats,
+  type ProductRecord,
+} from './lib/firestoreService'
 
 // Types
-type Product = {
-  id: string
-  title_en: string
-  title_th: string
-  title_fr: string
-  description_en: string
-  description_th: string
-  description_fr: string
-  price_thb: number
-  category: string
-  image: string
-  images: string[]
-  origin: string
-  stock: number
-  badge?: string
-  featured?: boolean
-}
+type Product = ProductRecord
 
 type CartItem = Product & { quantity: number }
 type View = 'home' | 'marketplace' | 'product' | 'impact' | 'kids' | 'about' | 'legal' | 'admin'
@@ -39,20 +33,21 @@ const CATEGORY_META: Record<string, { icon: string, color: string }> = {
 }
 
 export default function App() {
+  const { user, signIn } = useFirebase()
   const [lang, setLang] = useState<Lang>('EN')
   const [currency, setCurrency] = useState<CurrencyCode>('THB')
   const [view, setView] = useState<View>('home')
   const [category, setCategory] = useState('all')
   const [search, setSearch] = useState('')
   const [products, setProducts] = useState<Product[]>([])
-  const [categories, setCategories] = useState<any[]>([])
+  const [categories, setCategories] = useState<CategoryRecord[]>([])
   const [cart, setCart] = useState<CartItem[]>([])
   const [cartOpen, setCartOpen] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [showCurrency, setShowCurrency] = useState(false)
   const [showLang, setShowLang] = useState(false)
-  const [impact, setImpact] = useState<any>(null)
+  const [impact, setImpact] = useState<ImpactStats | null>(null)
   const [quizIdx, setQuizIdx] = useState(0)
   const [quizScore, setQuizScore] = useState(0)
   const [quizAnswered, setQuizAnswered] = useState<number | null>(null)
@@ -73,12 +68,31 @@ export default function App() {
     setTimeout(() => setToasts(prev => prev.slice(1)), 3000)
   }
 
-  // Fetch data
-  useEffect(() => {
-    fetch('/api/products').then(r => r.json()).then(d => Array.isArray(d) && setProducts(d)).catch(() => { })
-    fetch('/api/categories').then(r => r.json()).then(d => Array.isArray(d) && setCategories(d)).catch(() => { })
-    fetch('/api/impact').then(r => r.json()).then(setImpact).catch(() => { })
+  const loadStorefrontData = useCallback(async () => {
+    try {
+      const [prods, cats, imp] = await Promise.all([
+        fetchProductsFromFirestore(),
+        fetchCategoriesFromFirestore(),
+        fetchImpactFromFirestore(),
+      ])
+      setProducts(prods)
+      setCategories(cats)
+      setImpact(imp)
+    } catch {
+      // Errors reported via handleFirestoreError
+    }
   }, [])
+
+  // Fetch data from Firestore
+  useEffect(() => {
+    void loadStorefrontData()
+  }, [loadStorefrontData])
+
+  useEffect(() => {
+    if (user?.email && !email) {
+      setEmail(user.email)
+    }
+  }, [user, email])
 
   // Sync Shopify storefront currency: when currency changes, re-render prices everywhere
   useEffect(() => {
@@ -115,28 +129,38 @@ export default function App() {
   const titleFor = (p: Product) => lang === 'TH' ? p.title_th : lang === 'FR' ? p.title_fr : p.title_en
   const descFor = (p: Product) => lang === 'TH' ? p.description_th : lang === 'FR' ? p.description_fr : p.description_en
 
-  const handleShopifyCheckout = async () => {
-    if (!email) { toast('Please enter email'); return }
-    // Simulate Shopify checkout creation + webhook
-    const payload = {
-      customer_email: email,
-      items: cart.map(c => ({ title_en: c.title_en, quantity: c.quantity, price_thb: c.price_thb, category: c.category })),
-      subtotal_thb: subtotalTHB,
-      currency,
-      shipping_country: country,
-      payment_method: 'shopify',
-      status: 'paid'
+  const handleShopifyCheckout = async (paymentMethod: 'shopify' | 'promptpay' = 'shopify') => {
+    let activeUser = user
+    if (!activeUser) {
+      try {
+        await signIn()
+        const { auth } = await import('./firebase')
+        activeUser = auth.currentUser
+      } catch {
+        toast('Please sign in with Google to complete checkout')
+        return
+      }
     }
+    if (!activeUser) {
+      toast('Please sign in with Google to complete checkout')
+      return
+    }
+    const effectiveEmail = email || activeUser.email || ''
+    if (!effectiveEmail) { toast('Please enter email'); return }
     try {
-      const res = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-      const order = await res.json()
-      // Simulate Shopify webhook automatically firing
-      await fetch('/api/shopify-webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: order.id, email, total_price: subtotalTHB / 36, currency, line_items: [] }) }).catch(() => { })
+      const order = await createOrderWithImpactInFirestore(activeUser, {
+        customer_email: effectiveEmail,
+        items: cart.map(c => ({ title_en: c.title_en, quantity: c.quantity, price_thb: c.price_thb, category: c.category })),
+        subtotal_thb: subtotalTHB,
+        currency,
+        shipping_country: country,
+        payment_method: paymentMethod,
+      })
       setCheckoutStep('success')
       // Generate PDF receipt
       setTimeout(() => generateReceiptPDF({ ...order, items: cart.map(c => ({ ...c, title_en: titleFor(c) })), subtotal_thb: subtotalTHB, total_thb: subtotalTHB, currency }, lang), 800)
-      // Refresh impact
-      fetch('/api/impact').then(r => r.json()).then(setImpact)
+      // Refresh impact from Firestore
+      fetchImpactFromFirestore().then(setImpact).catch(() => { })
       toast(lang === 'TH' ? 'สั่งซื้อสำเร็จ! ใบเสร็จ PDF กำลังดาวน์โหลด' : lang === 'FR' ? 'Commande réussie ! Reçu PDF en téléchargement' : 'Order confirmed! PDF receipt downloading')
     } catch {
       toast('Checkout failed - please try again')
@@ -890,7 +914,7 @@ export default function App() {
 
       {/* ADMIN DASHBOARD */}
       {view === 'admin' && (
-        <AdminDashboard toast={toast} onClose={() => setView('home')} />
+        <AdminDashboard toast={toast} onClose={() => setView('home')} onCatalogUpdated={loadStorefrontData} />
       )}
 
       {/* LEGAL */}
@@ -977,6 +1001,15 @@ export default function App() {
                   {checkoutStep !== 'cart' && (
                     <div className="bg-white rounded-2xl p-4 border border-[#C9A86A]/15 space-y-3">
                       <h4 className="font-semibold text-sm">Checkout Details</h4>
+                      {!user && (
+                        <button
+                          type="button"
+                          onClick={() => signIn().catch(() => toast('Sign in cancelled'))}
+                          className="w-full bg-[#FFF8E8] border border-[#C9A86A]/30 text-[#0F3D2E] rounded-full py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#FFFBF0]"
+                        >
+                          <LogIn size={14} className="text-[#C9A86A]" /> Sign in with Google to save order
+                        </button>
+                      )}
                       <label className="block text-xs font-medium">Email *<input value={email} onChange={e => setEmail(e.target.value)} placeholder="you@email.com" className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" /></label>
                       <label className="block text-xs font-medium">Shipping Country
                         <select value={country} onChange={e => setCountry(e.target.value)} className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm bg-white">
@@ -1004,7 +1037,7 @@ export default function App() {
                     </button>
                   ) : (
                     <div className="space-y-2">
-                      <button onClick={handleShopifyCheckout} className="w-full bg-[#0F3D2E] text-white rounded-full py-3.5 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md">
+                      <button onClick={() => handleShopifyCheckout('shopify')} className="w-full bg-[#0F3D2E] text-white rounded-full py-3.5 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md">
                         <CreditCard size={16} /> Pay {formatPrice(subtotalTHB, currency)} • Shopify
                       </button>
                       <button onClick={handlePromptPay} className="w-full bg-white border-2 border-[#0F3D2E] text-[#0F3D2E] rounded-full py-3 font-semibold text-sm hover:bg-[#FFFBF0] transition flex items-center justify-center gap-2">
@@ -1052,7 +1085,7 @@ export default function App() {
             <div className="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs leading-5">
               <span className="font-bold">Regional add-on:</span> Scan with Bangkok Bank, KBank, SCB, or any Thai banking app. Expires in 15 minutes.
             </div>
-            <button onClick={() => { setShowPromptPay(false); handleShopifyCheckout() }} className="w-full mt-4 bg-[#0F3D2E] text-white rounded-full py-3 text-sm font-semibold">I’ve Paid — Confirm Order</button>
+            <button onClick={() => { setShowPromptPay(false); void handleShopifyCheckout('promptpay') }} className="w-full mt-4 bg-[#0F3D2E] text-white rounded-full py-3 text-sm font-semibold">I’ve Paid — Confirm Order</button>
           </div>
         </div>
       )}
