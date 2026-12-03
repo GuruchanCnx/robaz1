@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { sanitizeHtml } from './sanitizeHtml';
 
 export interface ProductRecord {
   id: string;
@@ -88,6 +89,95 @@ export interface ImpactStats {
     created_at: string;
   }[];
 }
+
+export interface KidsQuizRecord {
+  id: string;
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+  points: number;
+}
+
+export interface KidsBadgeRecord {
+  id: string;
+  name: string;
+  icon: string;
+  rarity: 'Common' | 'Rare' | 'Epic' | 'Legendary';
+  desc: string;
+}
+
+export interface KidsMissionRecord {
+  id: string;
+  title: string;
+  icon: string;
+  progress: number;
+  reward: string;
+  desc: string;
+}
+
+export const DEFAULT_KIDS_QUIZZES: KidsQuizRecord[] = [
+  {
+    id: 'q1',
+    question: 'Where do leopards primarily live?',
+    options: ['Desert', 'Forests & savannas of Africa/Asia', 'North Pole', 'Ocean'],
+    correct_index: 1,
+    explanation: 'Leopards thrive in forests, savannas, and mountains across Africa and Asia.',
+    points: 50,
+  },
+  {
+    id: 'q2',
+    question: 'What are leopard coat spots called?',
+    options: ['Stripes', 'Rosettes', 'Dots', 'Stars'],
+    correct_index: 1,
+    explanation: 'Rosettes — like our name! Each leopard’s rosette pattern is unique like a fingerprint.',
+    points: 50,
+  },
+  {
+    id: 'q3',
+    question: 'How fast can a leopard sprint?',
+    options: ['20 km/h', '58 km/h', '120 km/h', '10 km/h'],
+    correct_index: 1,
+    explanation: 'Up to 58 km/h — and they can leap 6 meters horizontally in a single bound!',
+    points: 50,
+  },
+];
+
+export const DEFAULT_KIDS_BADGES: KidsBadgeRecord[] = [
+  { id: 'b1', name: 'Leopard Spotter', icon: '🐆', rarity: 'Common', desc: 'Answer your first Safari quiz correctly' },
+  { id: 'b2', name: 'Jungle Guardian', icon: '🌿', rarity: 'Rare', desc: 'Reach 100 explorer points' },
+  { id: 'b3', name: 'Rosette Master', icon: '✦', rarity: 'Epic', desc: 'Complete all daily conservation quizzes' },
+  { id: 'b4', name: 'Wild Protector', icon: '🛡️', rarity: 'Legendary', desc: 'Complete every explorer mission' },
+  { id: 'b5', name: 'Night Prowler', icon: '🌙', rarity: 'Rare', desc: 'Score 150 explorer points' },
+  { id: 'b6', name: 'Conservation Hero', icon: '💚', rarity: 'Epic', desc: 'Support the 3% Leopard Preservation Fund' },
+];
+
+export const DEFAULT_KIDS_MISSIONS: KidsMissionRecord[] = [
+  {
+    id: 'm1',
+    title: 'Draw Your Leopard',
+    icon: '🎨',
+    progress: 100,
+    reward: '50 pts + Spotter',
+    desc: 'Sketch a leopard rosette pattern and share a conservation fact with family.',
+  },
+  {
+    id: 'm2',
+    title: 'Habitat Explorer',
+    icon: '🗺️',
+    progress: 60,
+    reward: '30 pts',
+    desc: 'Discover 3 leopard reserves in Thailand, Sri Lanka, and South Africa.',
+  },
+  {
+    id: 'm3',
+    title: 'Quiz Champion',
+    icon: '🧠',
+    progress: 35,
+    reward: '100 pts + Trophy',
+    desc: 'Answer every question in the Safari Quiz deck.',
+  },
+];
 
 export const DEFAULT_CATEGORIES: CategoryRecord[] = [
   { id: 'c1', slug: 'all', label_en: 'All Ateliers', sort_order: 0 },
@@ -354,6 +444,32 @@ export async function seedCatalogToFirestore(): Promise<void> {
         updatedAt: serverTimestamp(),
       });
     }
+    for (const qItem of DEFAULT_KIDS_QUIZZES) {
+      batch.set(doc(db, 'kids_quizzes', qItem.id), {
+        question: qItem.question,
+        options: qItem.options,
+        correct_index: qItem.correct_index,
+        explanation: qItem.explanation,
+        points: qItem.points,
+      });
+    }
+    for (const badge of DEFAULT_KIDS_BADGES) {
+      batch.set(doc(db, 'kids_badges', badge.id), {
+        name: badge.name,
+        icon: badge.icon,
+        rarity: badge.rarity,
+        desc: badge.desc,
+      });
+    }
+    for (const mission of DEFAULT_KIDS_MISSIONS) {
+      batch.set(doc(db, 'kids_missions', mission.id), {
+        title: mission.title,
+        icon: mission.icon,
+        progress: mission.progress,
+        reward: mission.reward,
+        desc: mission.desc,
+      });
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'products');
@@ -368,9 +484,9 @@ export async function saveProductToFirestore(
   const titleEn = String(input.title_en || '').trim().slice(0, 200);
   const titleTh = String(input.title_th || titleEn).slice(0, 200);
   const titleFr = String(input.title_fr || titleEn).slice(0, 200);
-  const descEn = String(input.description_en || '').slice(0, 20000);
-  const descTh = String(input.description_th || descEn).slice(0, 20000);
-  const descFr = String(input.description_fr || descEn).slice(0, 20000);
+  const descEn = sanitizeHtml(String(input.description_en || '')).slice(0, 20000);
+  const descTh = sanitizeHtml(String(input.description_th || descEn)).slice(0, 20000);
+  const descFr = sanitizeHtml(String(input.description_fr || descEn)).slice(0, 20000);
   const image = String(
     input.image || 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80'
   ).slice(0, 2000);
@@ -611,5 +727,79 @@ export async function fetchImpactFromFirestore(): Promise<ImpactStats> {
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'impact_ledger');
+  }
+}
+
+export async function updateOrderStatusInFirestore(
+  orderId: string,
+  status: OrderRecord['status']
+): Promise<void> {
+  const safeId = sanitizeId(orderId, 'ord');
+  try {
+    await updateDoc(doc(db, 'orders', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${safeId}`);
+  }
+}
+
+export async function fetchKidsSafariFromFirestore(): Promise<{
+  quizzes: KidsQuizRecord[];
+  badges: KidsBadgeRecord[];
+  missions: KidsMissionRecord[];
+}> {
+  try {
+    const [quizSnap, badgeSnap, missionSnap] = await Promise.all([
+      getDocs(collection(db, 'kids_quizzes')),
+      getDocs(collection(db, 'kids_badges')),
+      getDocs(collection(db, 'kids_missions')),
+    ]);
+
+    const quizzes: KidsQuizRecord[] = quizSnap.empty
+      ? DEFAULT_KIDS_QUIZZES
+      : quizSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            question: String(data.question || ''),
+            options: Array.isArray(data.options) ? data.options.map(String) : [],
+            correct_index: Number(data.correct_index ?? 0),
+            explanation: String(data.explanation || ''),
+            points: Number(data.points ?? 50),
+          };
+        });
+
+    const badges: KidsBadgeRecord[] = badgeSnap.empty
+      ? DEFAULT_KIDS_BADGES
+      : badgeSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || ''),
+            icon: String(data.icon || '🐆'),
+            rarity: (data.rarity as KidsBadgeRecord['rarity']) || 'Common',
+            desc: String(data.desc || ''),
+          };
+        });
+
+    const missions: KidsMissionRecord[] = missionSnap.empty
+      ? DEFAULT_KIDS_MISSIONS
+      : missionSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            title: String(data.title || ''),
+            icon: String(data.icon || '🎯'),
+            progress: Number(data.progress ?? 0),
+            reward: String(data.reward || ''),
+            desc: String(data.desc || ''),
+          };
+        });
+
+    return { quizzes, badges, missions };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'kids_quizzes');
   }
 }

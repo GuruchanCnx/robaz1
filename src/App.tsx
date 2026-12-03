@@ -2,16 +2,32 @@ import { useCallback, useEffect, useState, useRef } from 'react'
 import { formatPrice, currencies, type CurrencyCode } from './lib/currencies'
 import { translations, type Lang } from './lib/i18n'
 import { generateReceiptPDF } from './lib/pdf'
-import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn } from 'lucide-react'
+import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn, Receipt } from 'lucide-react'
 import AdminDashboard from './components/AdminDashboard'
+import WishlistSection from './components/WishlistSection'
+import ConciergeChat from './components/ConciergeChat'
+import MyOrdersSection from './components/MyOrdersSection'
+import LegalInfoSection, { type LegalTab } from './components/LegalInfoSection'
+import SafeRichText from './components/SafeRichText'
+import { stripHtml } from './lib/sanitizeHtml'
+import type { CategorySlug } from './lib/i18n'
 import { useFirebase } from './components/FirebaseProvider'
 import {
   createOrderWithImpactInFirestore,
+  DEFAULT_KIDS_BADGES,
+  DEFAULT_KIDS_MISSIONS,
+  DEFAULT_KIDS_QUIZZES,
+  DEFAULT_PRODUCTS,
   fetchCategoriesFromFirestore,
   fetchImpactFromFirestore,
+  fetchKidsSafariFromFirestore,
   fetchProductsFromFirestore,
   type CategoryRecord,
   type ImpactStats,
+  type KidsBadgeRecord,
+  type KidsMissionRecord,
+  type KidsQuizRecord,
+  type OrderRecord,
   type ProductRecord,
 } from './lib/firestoreService'
 
@@ -19,7 +35,84 @@ import {
 type Product = ProductRecord
 
 type CartItem = Product & { quantity: number }
-type View = 'home' | 'marketplace' | 'product' | 'impact' | 'kids' | 'about' | 'legal' | 'admin'
+type View = 'home' | 'marketplace' | 'product' | 'wishlist' | 'orders' | 'impact' | 'kids' | 'about' | 'legal' | 'admin'
+
+interface PromptPayResponse {
+  qrPayload: string
+  qrDataUrl?: string
+  promptPayId: string
+  amount: number
+  currency: string
+  expiresAt: string
+  instructions: string
+}
+
+interface KidsProgressState {
+  score: number
+  answeredQuizIds: string[]
+  completedMissionIds: string[]
+}
+
+const WISHLIST_IDS_KEY = 'rosette_wishlist_ids_v1'
+const WISHLIST_ITEMS_KEY = 'rosette_wishlist_items_v1'
+const CONCIERGE_OPEN_KEY = 'rosette_concierge_open_v1'
+const CART_STORAGE_KEY = 'rosette_cart_v1'
+const KIDS_PROGRESS_KEY = 'rosette_kids_progress_v1'
+const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80'
+
+const CATEGORY_SLUGS: readonly CategorySlug[] = [
+  'all',
+  'apparel',
+  'bags',
+  'shoes',
+  'home',
+  'kids',
+  'accessories',
+  'vintage',
+]
+
+function isCategorySlug(value: string): value is CategorySlug {
+  return (CATEGORY_SLUGS as readonly string[]).includes(value)
+}
+
+const DEFAULT_IMPACT_BY_DATE: ImpactStats['byDate'] = [
+  { date: '2026-11-20', amount: 1450 },
+  { date: '2026-11-21', amount: 2100 },
+  { date: '2026-11-22', amount: 1890 },
+  { date: '2026-11-23', amount: 2740 },
+  { date: '2026-11-24', amount: 1620 },
+  { date: '2026-11-25', amount: 3180 },
+  { date: '2026-11-26', amount: 2450 },
+  { date: '2026-11-27', amount: 1960 },
+  { date: '2026-11-28', amount: 2890 },
+  { date: '2026-11-29', amount: 3420 },
+  { date: '2026-11-30', amount: 2670 },
+  { date: '2026-12-01', amount: 3120 },
+  { date: '2026-12-02', amount: 2840 },
+  { date: '2026-12-03', amount: 3560 },
+]
+
+const DEFAULT_IMPACT_BY_COUNTRY: ImpactStats['byCountry'] = [
+  { country: 'Thailand', amount: 45200 },
+  { country: 'France', amount: 32100 },
+  { country: 'USA', amount: 28900 },
+  { country: 'Singapore', amount: 18700 },
+]
+
+const DEFAULT_IMPACT_BY_CATEGORY: ImpactStats['byCategory'] = [
+  { category: 'apparel', amount: 38900 },
+  { category: 'bags', amount: 29800 },
+  { category: 'shoes', amount: 18200 },
+]
+
+const DEFAULT_IMPACT_RECENT: ImpactStats['recent'] = [
+  { id: 'sample-1', orderId: 'RB-842101', amount_thb: 890, country: 'Thailand', category: 'apparel', currency: 'THB', created_at: '2026-12-03T09:30:00.000Z' },
+  { id: 'sample-2', orderId: 'RB-842102', amount_thb: 1010, country: 'France', category: 'bags', currency: 'EUR', created_at: '2026-12-03T07:15:00.000Z' },
+  { id: 'sample-3', orderId: 'RB-842103', amount_thb: 1130, country: 'USA', category: 'shoes', currency: 'USD', created_at: '2026-12-02T22:40:00.000Z' },
+  { id: 'sample-4', orderId: 'RB-842104', amount_thb: 1250, country: 'Thailand', category: 'home', currency: 'THB', created_at: '2026-12-02T18:10:00.000Z' },
+  { id: 'sample-5', orderId: 'RB-842105', amount_thb: 1370, country: 'Singapore', category: 'accessories', currency: 'SGD', created_at: '2026-12-02T14:20:00.000Z' },
+  { id: 'sample-6', orderId: 'RB-842106', amount_thb: 1490, country: 'France', category: 'vintage', currency: 'EUR', created_at: '2026-12-02T10:05:00.000Z' },
+]
 
 const CATEGORY_META: Record<string, { icon: string, color: string }> = {
   all: { icon: '◈', color: '#0F3D2E' },
@@ -41,43 +134,114 @@ export default function App() {
   const [search, setSearch] = useState('')
   const [products, setProducts] = useState<Product[]>([])
   const [categories, setCategories] = useState<CategoryRecord[]>([])
-  const [cart, setCart] = useState<CartItem[]>([])
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(CART_STORAGE_KEY)
+      const parsed = raw ? (JSON.parse(raw) as unknown) : []
+      return Array.isArray(parsed) ? (parsed as CartItem[]) : []
+    } catch {
+      return []
+    }
+  })
   const [cartOpen, setCartOpen] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+  const [activeImageIdx, setActiveImageIdx] = useState(0)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [showCurrency, setShowCurrency] = useState(false)
   const [showLang, setShowLang] = useState(false)
   const [impact, setImpact] = useState<ImpactStats | null>(null)
+  const [kidsQuizzes, setKidsQuizzes] = useState<KidsQuizRecord[]>(DEFAULT_KIDS_QUIZZES)
+  const [kidsBadges, setKidsBadges] = useState<KidsBadgeRecord[]>(DEFAULT_KIDS_BADGES)
+  const [kidsMissions, setKidsMissions] = useState<KidsMissionRecord[]>(DEFAULT_KIDS_MISSIONS)
+  const [kidsProgress, setKidsProgress] = useState<KidsProgressState>(() => {
+    try {
+      const raw = localStorage.getItem(KIDS_PROGRESS_KEY)
+      const parsed = raw ? (JSON.parse(raw) as Partial<KidsProgressState>) : {}
+      return {
+        score: typeof parsed.score === 'number' ? parsed.score : 0,
+        answeredQuizIds: Array.isArray(parsed.answeredQuizIds) ? parsed.answeredQuizIds.filter((x): x is string => typeof x === 'string') : [],
+        completedMissionIds: Array.isArray(parsed.completedMissionIds) ? parsed.completedMissionIds.filter((x): x is string => typeof x === 'string') : ['m1'],
+      }
+    } catch {
+      return { score: 0, answeredQuizIds: [], completedMissionIds: ['m1'] }
+    }
+  })
   const [quizIdx, setQuizIdx] = useState(0)
-  const [quizScore, setQuizScore] = useState(0)
   const [quizAnswered, setQuizAnswered] = useState<number | null>(null)
   const [kidsTab, setKidsTab] = useState<'quiz' | 'badges' | 'missions'>('quiz')
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'details' | 'payment' | 'success'>('cart')
-  const [email, setEmail] = useState('')
+  const [lastConfirmedOrder, setLastConfirmedOrder] = useState<OrderRecord | null>(null)
+  const [emailOverride, setEmailOverride] = useState<string | null>(null)
+  const effectiveCheckoutEmail = emailOverride ?? user?.email ?? ''
   const [country, setCountry] = useState('Thailand')
   const [showPromptPay, setShowPromptPay] = useState(false)
-  const [promptPayData, setPromptPayData] = useState<any>(null)
+  const [promptPayData, setPromptPayData] = useState<PromptPayResponse | null>(null)
   const [toasts, setToasts] = useState<string[]>([])
-  const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy')
+  const [legalTab, setLegalTab] = useState<LegalTab>('shipping')
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(WISHLIST_IDS_KEY)
+      const parsed = raw ? (JSON.parse(raw) as unknown) : []
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const [wishlistSnapshots, setWishlistSnapshots] = useState<Record<string, Product>>(() => {
+    try {
+      const raw = localStorage.getItem(WISHLIST_ITEMS_KEY)
+      const parsed = raw ? (JSON.parse(raw) as unknown) : {}
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, Product>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const [conciergeOpen, setConciergeOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(CONCIERGE_OPEN_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
   const t = translations[lang]
 
   const marketplaceRef = useRef<HTMLDivElement>(null)
 
-  const toast = (msg: string) => {
+  const toast = useCallback((msg: string) => {
     setToasts(prev => [...prev, msg])
     setTimeout(() => setToasts(prev => prev.slice(1)), 3000)
+  }, [])
+
+  const openProduct = (product: Product) => {
+    setSelectedProduct(product)
+    setActiveImageIdx(0)
+    setView('product')
+    window.scrollTo(0, 0)
+  }
+
+  const closeCartDrawer = () => {
+    if (checkoutStep === 'success') {
+      setCart([])
+      setCheckoutStep('cart')
+      setLastConfirmedOrder(null)
+    }
+    setCartOpen(false)
   }
 
   const loadStorefrontData = useCallback(async () => {
     try {
-      const [prods, cats, imp] = await Promise.all([
+      const [prods, cats, imp, safari] = await Promise.all([
         fetchProductsFromFirestore(),
         fetchCategoriesFromFirestore(),
         fetchImpactFromFirestore(),
+        fetchKidsSafariFromFirestore(),
       ])
       setProducts(prods)
       setCategories(cats)
       setImpact(imp)
+      setKidsQuizzes(safari.quizzes)
+      setKidsBadges(safari.badges)
+      setKidsMissions(safari.missions)
     } catch {
       // Errors reported via handleFirestoreError
     }
@@ -85,20 +249,70 @@ export default function App() {
 
   // Fetch data from Firestore
   useEffect(() => {
-    void loadStorefrontData()
-  }, [loadStorefrontData])
-
-  useEffect(() => {
-    if (user?.email && !email) {
-      setEmail(user.email)
+    let active = true
+    const init = async () => {
+      try {
+        const [prods, cats, imp, safari] = await Promise.all([
+          fetchProductsFromFirestore(),
+          fetchCategoriesFromFirestore(),
+          fetchImpactFromFirestore(),
+          fetchKidsSafariFromFirestore(),
+        ])
+        if (!active) return
+        setProducts(prods)
+        setCategories(cats)
+        setImpact(imp)
+        setKidsQuizzes(safari.quizzes)
+        setKidsBadges(safari.badges)
+        setKidsMissions(safari.missions)
+      } catch {
+        // Errors reported via handleFirestoreError
+      }
     }
-  }, [user, email])
+    void init()
+    return () => {
+      active = false
+    }
+  }, [])
 
   // Sync Shopify storefront currency: when currency changes, re-render prices everywhere
   useEffect(() => {
     // Persist selection for checkout reconciliation
     localStorage.setItem('rosette_currency', currency)
   }, [currency])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart))
+    } catch {
+      // Ignore storage write failure
+    }
+  }, [cart])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KIDS_PROGRESS_KEY, JSON.stringify(kidsProgress))
+    } catch {
+      // Ignore storage write failure
+    }
+  }, [kidsProgress])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WISHLIST_IDS_KEY, JSON.stringify(wishlistIds))
+      localStorage.setItem(WISHLIST_ITEMS_KEY, JSON.stringify(wishlistSnapshots))
+    } catch {
+      // Ignore storage write failure
+    }
+  }, [wishlistIds, wishlistSnapshots])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CONCIERGE_OPEN_KEY, String(conciergeOpen))
+    } catch {
+      // Ignore storage write failure
+    }
+  }, [conciergeOpen])
 
   const filtered = products.filter(p => {
     const matchCat = category === 'all' || p.category === category
@@ -108,17 +322,37 @@ export default function App() {
   })
 
   const addToBag = (p: Product) => {
+    if (p.stock <= 0) {
+      toast(t.product.soldOut)
+      return
+    }
+    const existing = cart.find(i => i.id === p.id)
+    if (existing && existing.quantity >= p.stock) {
+      toast(lang === 'TH' ? `สินค้ามีจำกัด ${p.stock} ชิ้นในคลัง` : lang === 'FR' ? `Stock limité à ${p.stock} pièce(s)` : `Maximum available stock reached (${p.stock})`)
+      setCartOpen(true)
+      return
+    }
     setCart(prev => {
       const ex = prev.find(i => i.id === p.id)
-      if (ex) return prev.map(i => i.id === p.id ? { ...i, quantity: i.quantity + 1 } : i)
+      if (ex) return prev.map(i => i.id === p.id ? { ...i, quantity: Math.min(p.stock, i.quantity + 1) } : i)
       return [...prev, { ...p, quantity: 1 }]
     })
+    if (checkoutStep === 'success') {
+      setCheckoutStep('cart')
+    }
     setCartOpen(true)
     toast(lang === 'TH' ? `เพิ่ม ${p.title_th} ลงกระเป๋าแล้ว` : lang === 'FR' ? `${p.title_fr} ajouté au panier` : `Added ${p.title_en} to bag`)
   }
 
   const updateQty = (id: string, delta: number) => {
-    setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: Math.max(1, i.quantity + delta) } : i))
+    const current = cart.find(i => i.id === id)
+    if (!current) return
+    const maxStock = current.stock > 0 ? current.stock : 99
+    if (delta > 0 && current.quantity >= maxStock) {
+      toast(lang === 'TH' ? `สินค้ามีจำกัด ${maxStock} ชิ้นในคลัง` : lang === 'FR' ? `Stock limité à ${maxStock} pièce(s)` : `Maximum available stock reached (${maxStock})`)
+      return
+    }
+    setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: Math.min(maxStock, Math.max(1, i.quantity + delta)) } : i))
   }
   const removeItem = (id: string) => setCart(prev => prev.filter(i => i.id !== id))
 
@@ -129,7 +363,84 @@ export default function App() {
   const titleFor = (p: Product) => lang === 'TH' ? p.title_th : lang === 'FR' ? p.title_fr : p.title_en
   const descFor = (p: Product) => lang === 'TH' ? p.description_th : lang === 'FR' ? p.description_fr : p.description_en
 
+  const isInWishlist = (productId: string) => wishlistIds.includes(productId)
+
+  const toggleWishlist = (product: Product) => {
+    const currentlySaved = wishlistIds.includes(product.id)
+    if (currentlySaved) {
+      setWishlistIds(prev => prev.filter(id => id !== product.id))
+      setWishlistSnapshots(prev => {
+        const next = { ...prev }
+        delete next[product.id]
+        return next
+      })
+      toast(
+        lang === 'TH'
+          ? `นำ ${product.title_th} ออกจากรายการโปรดแล้ว`
+          : lang === 'FR'
+            ? `${product.title_fr} retiré des favoris`
+            : `Removed ${product.title_en} from wishlist`
+      )
+    } else {
+      setWishlistIds(prev => (prev.includes(product.id) ? prev : [...prev, product.id]))
+      setWishlistSnapshots(prev => ({ ...prev, [product.id]: product }))
+      toast(
+        lang === 'TH'
+          ? `บันทึก ${product.title_th} ในรายการโปรดแล้ว`
+          : lang === 'FR'
+            ? `${product.title_fr} ajouté aux favoris`
+            : `Saved ${product.title_en} to wishlist`
+      )
+    }
+  }
+
+  const wishlistProducts: Product[] = wishlistIds
+    .map(id => {
+      const live = products.find(p => p.id === id)
+      if (live) return live
+      const snap = wishlistSnapshots[id]
+      if (snap) return snap
+      const fallback = DEFAULT_PRODUCTS.find(p => p.id === id)
+      return fallback ? ({ ...fallback, created_at: '' } as Product) : null
+    })
+    .filter((p): p is Product => p !== null)
+
+  const addAllWishlistToBag = () => {
+    const available = wishlistProducts.filter(p => p.stock > 0)
+    if (available.length === 0) return
+    setCart(prev => {
+      const next = [...prev]
+      for (const item of available) {
+        const idx = next.findIndex(c => c.id === item.id)
+        if (idx >= 0) {
+          next[idx] = { ...next[idx], quantity: Math.min(item.stock, next[idx].quantity + 1) }
+        } else {
+          next.push({ ...item, quantity: 1 })
+        }
+      }
+      return next
+    })
+    setCartOpen(true)
+    toast(
+      lang === 'TH'
+        ? `เพิ่ม ${available.length} รายการลงกระเป๋าแล้ว`
+        : lang === 'FR'
+          ? `${available.length} pièces ajoutées au panier`
+          : `Added ${available.length} saved pieces to bag`
+    )
+  }
+
+  const clearWishlist = () => {
+    setWishlistIds([])
+    setWishlistSnapshots({})
+    toast(lang === 'TH' ? 'ล้างรายการโปรดแล้ว' : lang === 'FR' ? 'Liste d’envies vidée' : 'Wishlist cleared')
+  }
+
   const handleShopifyCheckout = async (paymentMethod: 'shopify' | 'promptpay' = 'shopify') => {
+    if (cart.length === 0) {
+      toast(t.cart.empty)
+      return
+    }
     let activeUser = user
     if (!activeUser) {
       try {
@@ -145,7 +456,7 @@ export default function App() {
       toast('Please sign in with Google to complete checkout')
       return
     }
-    const effectiveEmail = email || activeUser.email || ''
+    const effectiveEmail = (emailOverride ?? activeUser.email ?? '').trim()
     if (!effectiveEmail) { toast('Please enter email'); return }
     try {
       const order = await createOrderWithImpactInFirestore(activeUser, {
@@ -156,10 +467,10 @@ export default function App() {
         shipping_country: country,
         payment_method: paymentMethod,
       })
+      setLastConfirmedOrder(order)
       setCheckoutStep('success')
-      // Generate PDF receipt
-      setTimeout(() => generateReceiptPDF({ ...order, items: cart.map(c => ({ ...c, title_en: titleFor(c) })), subtotal_thb: subtotalTHB, total_thb: subtotalTHB, currency }, lang), 800)
-      // Refresh impact from Firestore
+      setCart([])
+      void generateReceiptPDF(order, lang)
       fetchImpactFromFirestore().then(setImpact).catch(() => { })
       toast(lang === 'TH' ? 'สั่งซื้อสำเร็จ! ใบเสร็จ PDF กำลังดาวน์โหลด' : lang === 'FR' ? 'Commande réussie ! Reçu PDF en téléchargement' : 'Order confirmed! PDF receipt downloading')
     } catch {
@@ -168,10 +479,26 @@ export default function App() {
   }
 
   const handlePromptPay = async () => {
-    const res = await fetch('/api/promptpay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: subtotalTHB, currency }) })
-    const data = await res.json()
-    setPromptPayData(data)
-    setShowPromptPay(true)
+    if (subtotalTHB <= 0) {
+      toast(t.cart.empty)
+      return
+    }
+    try {
+      const res = await fetch('/api/promptpay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: subtotalTHB, currency }),
+      })
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(errBody.error || 'PromptPay error')
+      }
+      const data = (await res.json()) as PromptPayResponse
+      setPromptPayData(data)
+      setShowPromptPay(true)
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to generate PromptPay QR')
+    }
   }
 
   const scrollToMarketplace = () => {
@@ -179,12 +506,34 @@ export default function App() {
     setTimeout(() => marketplaceRef.current?.scrollIntoView({ behavior: 'smooth' }), 100)
   }
 
-  const quizzes = [
-    { q: lang === 'TH' ? 'เสือดาวอาศัยอยู่ที่ไหนมากที่สุด?' : lang === 'FR' ? 'Où vivent principalement les léopards ?' : 'Where do leopards primarily live?', options: lang === 'TH' ? ['ทะเลทราย', 'ป่าและทุ่งหญ้าแอฟริกา/เอเชีย', 'ขั้วโลกเหนือ', 'มหาสมุทร'] : lang === 'FR' ? ['Désert', 'Forêts et savanes Afrique/Asie', 'Pôle Nord', 'Océan'] : ['Desert', 'Forests & savannas of Africa/Asia', 'North Pole', 'Ocean'], correct: 1, explanation: lang === 'TH' ? 'เสือดาวอาศัยในป่า ทุ่งหญ้า และภูเขาทั่วแอฟริกาและเอเชีย' : lang === 'FR' ? 'Les léopards vivent dans les forêts, savanes et montagnes d’Afrique et d’Asie.' : 'Leopards thrive in forests, savannas and mountains across Africa and Asia.', points: 50 },
-    { q: lang === 'TH' ? 'ลายจุดของเสือดาวเรียกว่าอะไร?' : lang === 'FR' ? 'Comment appelle-t-on les taches du léopard ?' : 'What are leopard spots called?', options: ['Stripes', 'Rosettes', 'Dots', 'Stars'], correct: 1, explanation: 'Rosettes — like our name! Each pattern is unique, like fingerprints.', points: 50 },
-    { q: lang === 'TH' ? 'เสือดาววิ่งเร็วแค่ไหน?' : lang === 'FR' ? 'À quelle vitesse court un léopard ?' : 'How fast can a leopard run?', options: ['20 km/h', '58 km/h', '120 km/h', '10 km/h'], correct: 1, explanation: 'Up to 58 km/h — and they can leap 6 meters horizontally!', points: 50 },
-  ]
-  const currentQuiz = quizzes[quizIdx % quizzes.length]
+  const activeQuizzes = kidsQuizzes.length > 0 ? kidsQuizzes : DEFAULT_KIDS_QUIZZES
+  const currentQuiz = activeQuizzes[quizIdx % activeQuizzes.length]
+  const explorerLevel = Math.min(5, Math.floor(kidsProgress.score / 50) + 1)
+
+  const completeMission = (mission: KidsMissionRecord) => {
+    if (kidsProgress.completedMissionIds.includes(mission.id)) return
+    const ptsMatch = mission.reward.match(/(\d+)\s*pts/i)
+    const bonus = ptsMatch ? Number(ptsMatch[1]) : 50
+    setKidsProgress(prev => ({
+      ...prev,
+      score: prev.score + bonus,
+      completedMissionIds: [...prev.completedMissionIds, mission.id],
+    }))
+    toast(`Mission completed! +${bonus} Explorer pts`)
+  }
+
+  const isBadgeEarned = (badge: KidsBadgeRecord): boolean => {
+    if (badge.id === 'b1') return kidsProgress.answeredQuizIds.length >= 1
+    if (badge.id === 'b2') return kidsProgress.score >= 100
+    if (badge.id === 'b3') return kidsProgress.answeredQuizIds.length >= activeQuizzes.length
+    if (badge.id === 'b4') return kidsProgress.completedMissionIds.length >= kidsMissions.length
+    if (badge.id === 'b5') return kidsProgress.score >= 150
+    if (badge.id === 'b6') return (impact?.totalOrders ?? 0) > 0 || kidsProgress.score >= 200
+    return kidsProgress.score >= 100
+  }
+
+  const featuredSelection = products.filter(p => p.featured).slice(0, 4)
+  const displayFeatured = featuredSelection.length > 0 ? featuredSelection : products.slice(0, 4)
 
   return (
     <div className="min-h-screen bg-[#FFFBF0] text-[#0F3D2E] selection:bg-[#C9A86A]/30">
@@ -217,12 +566,13 @@ export default function App() {
                 { id: 'marketplace', label: t.nav.marketplace },
                 { id: 'impact', label: t.nav.impact },
                 { id: 'kids', label: t.nav.kids },
+                { id: 'orders', label: t.nav.orders },
                 { id: 'about', label: t.nav.about },
               ].map(item => (
                 <button
                   key={item.id}
                   onClick={() => setView(item.id as View)}
-                  className={`px-5 py-2 rounded-full text-[13px] font-medium tracking-wide transition-all ${view === item.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/70 hover:text-[#0F3D2E] hover:bg-white'}`}
+                  className={`px-4 py-2 rounded-full text-[13px] font-medium tracking-wide transition-all whitespace-nowrap ${view === item.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/70 hover:text-[#0F3D2E] hover:bg-white'}`}
                 >
                   {item.label}
                 </button>
@@ -274,15 +624,39 @@ export default function App() {
               </div>
 
               {/* Admin */}
-              <button onClick={() => setView('admin')} className={`hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition ${view==='admin' ? 'bg-[#0F3D2E] text-white border-[#0F3D2E]' : 'bg-white border-[#C9A86A]/20 hover:bg-[#FFFBF0]'}`} aria-label="Admin dashboard">
+              <button onClick={() => setView('admin')} className={`hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition whitespace-nowrap shrink-0 ${view==='admin' ? 'bg-[#0F3D2E] text-white border-[#0F3D2E]' : 'bg-white border-[#C9A86A]/20 hover:bg-[#FFFBF0]'}`} aria-label="Admin dashboard">
                 <Settings size={14} className={view==='admin' ? 'text-white' : 'text-[#C9A86A]'} /> Admin
               </button>
+              {/* Wishlist */}
+              <button
+                type="button"
+                onClick={() => setView('wishlist')}
+                aria-label={`${t.nav.wishlist}, ${wishlistIds.length} items`}
+                aria-pressed={view === 'wishlist'}
+                className={`relative flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                  view === 'wishlist'
+                    ? 'bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-md'
+                    : 'bg-white text-[#0F3D2E] border-[#C9A86A]/25 hover:bg-[#FFFBF0]'
+                }`}
+              >
+                <Heart
+                  size={14}
+                  fill={wishlistIds.length > 0 ? '#C9A86A' : 'none'}
+                  className={view === 'wishlist' ? 'text-[#C9A86A]' : wishlistIds.length > 0 ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'}
+                />
+                <span className="hidden sm:inline">{t.nav.wishlist}</span>
+                {wishlistIds.length > 0 && (
+                  <span className="bg-[#C9A86A] text-[#0F3D2E] text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center tabular-nums">
+                    {wishlistIds.length}
+                  </span>
+                )}
+              </button>
               {/* Bag */}
-              <button onClick={() => setCartOpen(true)} className="relative flex items-center gap-2 bg-[#0F3D2E] text-white rounded-full pl-3 pr-1 py-1 hover:bg-[#143D2F] transition shadow-md" aria-label={`Shopping bag, ${cartCount} items`}>
+              <button onClick={() => setCartOpen(true)} className="relative flex items-center gap-2 bg-[#0F3D2E] text-white rounded-full pl-3 pr-1 py-1 hover:bg-[#143D2F] transition shadow-md whitespace-nowrap shrink-0" aria-label={`Shopping bag, ${cartCount} items`}>
                 <span className="text-xs font-semibold tracking-wide hidden sm:inline">{t.nav.bag}</span>
                 <span className="bg-[#C9A86A] text-[#0F3D2E] rounded-full w-7 h-7 flex items-center justify-center relative">
                   <ShoppingBag size={14} />
-                  {cartCount > 0 && <span className="absolute -top-1 -right-1 bg-white text-[#0F3D2E] text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center border border-[#C9A86A]">{cartCount}</span>}
+                  {cartCount > 0 && <span className="absolute -top-1 -right-1 bg-white text-[#0F3D2E] text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center border border-[#C9A86A] tabular-nums">{cartCount}</span>}
                 </span>
               </button>
 
@@ -314,6 +688,8 @@ export default function App() {
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'marketplace', label: t.nav.marketplace },
+                  { id: 'wishlist', label: `${t.nav.wishlist} (${wishlistIds.length})` },
+                  { id: 'orders', label: t.nav.orders },
                   { id: 'impact', label: t.nav.impact },
                   { id: 'kids', label: t.nav.kids },
                   { id: 'about', label: t.nav.about },
@@ -334,9 +710,18 @@ export default function App() {
             <span className="hidden sm:flex items-center gap-2 text-[10px] tracking-[0.16em] font-semibold text-[#8B7355] shrink-0 pr-2 border-r border-[#C9A86A]/20 mr-1">
               <Sparkles size={12} className="text-[#C9A86A]" /> ATELIERS
             </span>
-            {(categories.length ? categories : Object.keys(CATEGORY_META).map(k => ({ slug: k, label_en: t.categories[k as keyof typeof t.categories] || k }))).map(c => {
-              const slug = (c as any).slug || c
-              const label = lang === 'TH' ? (t.categories as any)[slug] || (c as any).label_en : lang === 'FR' ? (t.categories as any)[slug] || (c as any).label_en : (c as any).label_en || (t.categories as any)[slug]
+            {(categories.length
+              ? categories
+              : CATEGORY_SLUGS.map((slug, idx) => ({
+                  id: `fallback-${slug}`,
+                  slug,
+                  label_en: t.categories[slug],
+                  sort_order: idx,
+                }))
+            ).map((c: CategoryRecord) => {
+              const slug = c.slug || 'all'
+              const localizedLabel = isCategorySlug(slug) ? t.categories[slug] : c.label_en
+              const label = lang === 'EN' ? (c.label_en || localizedLabel) : localizedLabel
               const meta = CATEGORY_META[slug] || CATEGORY_META.all
               const active = category === slug
               return (
@@ -462,22 +847,62 @@ export default function App() {
               </button>
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              {products.slice(0, 4).map(p => (
-                <div key={p.id} onClick={() => { setSelectedProduct(p); setView('product') }} className="group cursor-pointer">
-                  <div className="relative aspect-[4/5] rounded-[20px] overflow-hidden bg-[#FFF8E8] border border-[#C9A86A]/15">
-                    <img src={p.image} alt={titleFor(p)} className="w-full h-full object-cover group-hover:scale-105 transition duration-700" loading="lazy" />
-                    {p.badge && <span className="absolute top-3 left-3 bg-[#C9A86A] text-[#0F3D2E] text-[10px] font-bold tracking-widest px-2.5 py-1 rounded-full">{p.badge}</span>}
-                    <button onClick={(e) => { e.stopPropagation(); addToBag(p) }} className="absolute bottom-3 right-3 w-9 h-9 bg-white rounded-full shadow-lg flex items-center justify-center hover:bg-[#0F3D2E] hover:text-white transition opacity-0 group-hover:opacity-100" aria-label={`Add ${titleFor(p)} to bag`}>
-                      <Plus size={16} />
+              {displayFeatured.map(p => {
+                const saved = isInWishlist(p.id)
+                return (
+                  <div key={p.id} className="group">
+                    <div className="relative aspect-[4/5] rounded-[20px] overflow-hidden bg-[#FFF8E8] border border-[#C9A86A]/15">
+                      <button
+                        type="button"
+                        onClick={() => openProduct(p)}
+                        className="block w-full h-full text-left"
+                        aria-label={`View ${titleFor(p)}`}
+                      >
+                        <img
+                          src={p.image || FALLBACK_IMAGE}
+                          alt={titleFor(p)}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                          className="w-full h-full object-cover group-hover:scale-105 transition duration-700"
+                          loading="lazy"
+                        />
+                      </button>
+                      {p.badge && <span className="absolute top-3 left-3 bg-[#C9A86A] text-[#0F3D2E] text-[10px] font-bold tracking-widest px-2.5 py-1 rounded-full pointer-events-none">{p.badge}</span>}
+                      <button
+                        type="button"
+                        onClick={() => toggleWishlist(p)}
+                        aria-pressed={saved}
+                        aria-label={saved ? `Remove ${titleFor(p)} from wishlist` : `Save ${titleFor(p)} to wishlist`}
+                        className={`absolute top-3 right-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
+                          saved
+                            ? 'bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40'
+                            : 'bg-white/95 text-[#0F3D2E] border border-[#C9A86A]/25 hover:bg-white'
+                        }`}
+                      >
+                        <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addToBag(p)}
+                        disabled={p.stock === 0}
+                        className="absolute bottom-3 right-3 z-10 w-9 h-9 bg-white rounded-full shadow-lg flex items-center justify-center hover:bg-[#0F3D2E] hover:text-white transition opacity-0 group-hover:opacity-100 focus:opacity-100 disabled:opacity-40"
+                        aria-label={`Add ${titleFor(p)} to bag`}
+                      >
+                        <Plus size={16} />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openProduct(p)}
+                      className="pt-3 text-left w-full"
+                    >
+                      <div className="text-[10px] tracking-[0.14em] text-[#8B7355] font-medium">{p.origin}</div>
+                      <div className="text-sm font-medium leading-tight mt-1 line-clamp-1">{titleFor(p)}</div>
+                      <div className="text-sm font-semibold mt-1 tabular-nums">{formatPrice(p.price_thb, currency)}</div>
                     </button>
                   </div>
-                  <div className="pt-3">
-                    <div className="text-[10px] tracking-[0.14em] text-[#8B7355] font-medium">{p.origin}</div>
-                    <div className="text-sm font-medium leading-tight mt-1 line-clamp-1">{titleFor(p)}</div>
-                    <div className="text-sm font-semibold mt-1">{formatPrice(p.price_thb, currency)}</div>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </section>
 
@@ -542,42 +967,73 @@ export default function App() {
 
           {/* Product Grid */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
-            {(view === 'home' ? filtered.slice(0, 8) : filtered).map(p => (
-              <article key={p.id} className="group bg-white rounded-[20px] overflow-hidden border border-[#C9A86A]/12 hover:border-[#C9A86A]/30 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col">
-                <button onClick={() => { setSelectedProduct(p); setView('product') }} className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8] text-left w-full" aria-label={`View ${titleFor(p)}`}>
-                  <img src={p.image} alt={titleFor(p)} className="w-full h-full object-cover group-hover:scale-[1.04] transition duration-700" loading="lazy" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/20 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition" />
-                  {p.badge && <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">{p.badge}</span>}
-                  {p.stock < 5 && p.stock > 0 && <span className="absolute top-3 right-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">{lang === 'TH' ? `เหลือ ${p.stock} ชิ้น` : lang === 'FR' ? `Plus que ${p.stock}` : `Only ${p.stock} left`}</span>}
-                  {p.stock === 0 && <span className="absolute inset-0 bg-white/70 backdrop-blur-sm flex items-center justify-center text-xs font-bold tracking-widest">{t.product.soldOut}</span>}
-                  <span className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-md text-[#0F3D2E] text-[10px] font-semibold px-2.5 py-1 rounded-full border border-[#C9A86A]/20 flex items-center gap-1">
-                    <Eye size={10} /> {t.product.view}
-                  </span>
-                </button>
-                <div className="p-3.5 sm:p-4 flex flex-col flex-1">
-                  <div className="flex items-center gap-1.5 text-[10px] tracking-[0.12em] text-[#8B7355] font-medium">
-                    <span className="w-1 h-1 rounded-full bg-[#C9A86A]" /> {p.origin} • {p.category}
-                  </div>
-                  <h3 className="font-medium text-[13px] leading-5 mt-1.5 line-clamp-2 min-h-[40px]">{titleFor(p)}</h3>
-                  <p className="text-[11px] text-[#8B7355] mt-1 line-clamp-2 leading-4 hidden sm:block">{descFor(p).slice(0, 90)}…</p>
-                  <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#C9A86A]/10">
-                    <div>
-                      <div className="text-[11px] text-[#8B7355] line-through hidden sm:block">{formatPrice(p.price_thb * 1.2, currency)}</div>
-                      <div className="font-semibold text-[15px] text-[#0F3D2E]">{formatPrice(p.price_thb, currency)}</div>
-                      <div className="text-[10px] text-emerald-700 font-medium flex items-center gap-1"><Leaf size={10} /> {t.product.impact}</div>
-                    </div>
+            {(view === 'home' ? filtered.slice(0, 8) : filtered).map(p => {
+              const saved = isInWishlist(p.id)
+              return (
+                <article key={p.id} className="group bg-white rounded-[20px] overflow-hidden border border-[#C9A86A]/12 hover:border-[#C9A86A]/30 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col">
+                  <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8]">
                     <button
-                      onClick={() => addToBag(p)}
-                      disabled={p.stock === 0}
-                      className="bg-[#0F3D2E] text-white rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-md hover:shadow-lg active:scale-95"
-                      aria-label={t.product.addToBag}
+                      type="button"
+                      onClick={() => openProduct(p)}
+                      className="block w-full h-full text-left"
+                      aria-label={`View ${titleFor(p)}`}
                     >
-                      <ShoppingBag size={14} /> <span className="hidden sm:inline">{t.product.addToBag}</span><span className="sm:hidden">Add</span>
+                      <img
+                        src={p.image || FALLBACK_IMAGE}
+                        alt={titleFor(p)}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                        className="w-full h-full object-cover group-hover:scale-[1.04] transition duration-700"
+                        loading="lazy"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/20 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition" />
+                      {p.badge && <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">{p.badge}</span>}
+                      {p.stock < 5 && p.stock > 0 && <span className="absolute bottom-3 right-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">{lang === 'TH' ? `เหลือ ${p.stock} ชิ้น` : lang === 'FR' ? `Plus que ${p.stock}` : `Only ${p.stock} left`}</span>}
+                      {p.stock === 0 && <span className="absolute inset-0 bg-white/70 backdrop-blur-sm flex items-center justify-center text-xs font-bold tracking-widest">{t.product.soldOut}</span>}
+                      <span className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-md text-[#0F3D2E] text-[10px] font-semibold px-2.5 py-1 rounded-full border border-[#C9A86A]/20 flex items-center gap-1">
+                        <Eye size={10} /> {t.product.view}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleWishlist(p)}
+                      aria-pressed={saved}
+                      aria-label={saved ? `Remove ${titleFor(p)} from wishlist` : `Save ${titleFor(p)} to wishlist`}
+                      className={`absolute top-3 right-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
+                        saved
+                          ? 'bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40'
+                          : 'bg-white/95 text-[#0F3D2E] border border-[#C9A86A]/25 hover:bg-white'
+                      }`}
+                    >
+                      <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'} />
                     </button>
                   </div>
-                </div>
-              </article>
-            ))}
+                  <div className="p-3.5 sm:p-4 flex flex-col flex-1">
+                    <div className="flex items-center gap-1.5 text-[10px] tracking-[0.12em] text-[#8B7355] font-medium">
+                      <span className="w-1 h-1 rounded-full bg-[#C9A86A]" /> {p.origin} • {p.category}
+                    </div>
+                    <h3 className="font-medium text-[13px] leading-5 mt-1.5 line-clamp-2 min-h-[40px]">{titleFor(p)}</h3>
+                    <p className="text-[11px] text-[#8B7355] mt-1 line-clamp-2 leading-4 hidden sm:block">{stripHtml(descFor(p)).slice(0, 90)}…</p>
+                    <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#C9A86A]/10">
+                      <div>
+                        <div className="text-[11px] text-[#8B7355] line-through hidden sm:block tabular-nums">{formatPrice(p.price_thb * 1.2, currency)}</div>
+                        <div className="font-semibold text-[15px] text-[#0F3D2E] tabular-nums">{formatPrice(p.price_thb, currency)}</div>
+                        <div className="text-[10px] text-emerald-700 font-medium flex items-center gap-1"><Leaf size={10} /> {t.product.impact}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => addToBag(p)}
+                        disabled={p.stock === 0}
+                        className="bg-[#0F3D2E] text-white rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-md hover:shadow-lg active:scale-95 whitespace-nowrap shrink-0"
+                        aria-label={t.product.addToBag}
+                      >
+                        <ShoppingBag size={14} /> <span className="hidden sm:inline">{t.product.addToBag}</span><span className="sm:hidden">Add</span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
           </div>
           {filtered.length === 0 && (
             <div className="text-center py-16 glass-card rounded-[24px] mt-6">
@@ -590,7 +1046,10 @@ export default function App() {
       )}
 
       {/* PRODUCT DETAIL */}
-      {view === 'product' && selectedProduct && (
+      {view === 'product' && selectedProduct && (() => {
+        const gallery = (selectedProduct.images && selectedProduct.images.length > 0 ? selectedProduct.images : [selectedProduct.image]).filter(Boolean)
+        const mainImg = gallery[activeImageIdx] || selectedProduct.image || FALLBACK_IMAGE
+        return (
         <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <button onClick={() => setView('marketplace')} className="flex items-center gap-2 text-xs font-medium text-[#8B7355] hover:text-[#0F3D2E] mb-4">
             ← {lang === 'TH' ? 'กลับไปยังตลาด' : lang === 'FR' ? 'Retour au marché' : 'Back to Marketplace'}
@@ -598,15 +1057,38 @@ export default function App() {
           <div className="grid lg:grid-cols-2 gap-8">
             <div className="space-y-4">
               <div className="aspect-[4/5] rounded-[24px] overflow-hidden bg-[#FFF8E8] border border-[#C9A86A]/15">
-                <img src={selectedProduct.image} alt={titleFor(selectedProduct)} className="w-full h-full object-cover" />
+                <img
+                  src={mainImg}
+                  alt={titleFor(selectedProduct)}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                  className="w-full h-full object-cover"
+                />
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                {(selectedProduct.images || [selectedProduct.image, selectedProduct.image, selectedProduct.image]).slice(0, 3).map((img, i) => (
-                  <div key={i} className="aspect-square rounded-2xl overflow-hidden bg-[#FFF8E8] border border-[#C9A86A]/15">
-                    <img src={img} alt="" className="w-full h-full object-cover" />
-                  </div>
-                ))}
-              </div>
+              {gallery.length > 1 && (
+                <div className="grid grid-cols-4 gap-3">
+                  {gallery.slice(0, 4).map((img, i) => (
+                    <button
+                      key={`${img}-${i}`}
+                      type="button"
+                      onClick={() => setActiveImageIdx(i)}
+                      aria-label={`View image ${i + 1} of ${titleFor(selectedProduct)}`}
+                      aria-pressed={activeImageIdx === i}
+                      className={`aspect-square rounded-2xl overflow-hidden bg-[#FFF8E8] border-2 transition ${
+                        activeImageIdx === i ? 'border-[#0F3D2E] ring-2 ring-[#C9A86A]/40' : 'border-[#C9A86A]/15 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <img
+                        src={img}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div>
               <div className="flex items-center gap-2 text-[11px] tracking-[0.14em] font-semibold text-[#C9A86A]">
@@ -632,15 +1114,53 @@ export default function App() {
                   <Leaf size={12} /> {formatPrice(Math.round(selectedProduct.price_thb * 0.03), currency)} {lang === 'TH' ? 'บริจาคเพื่อเสือดาว' : lang === 'FR' ? 'reversés au Fonds Léopard' : 'goes to Leopard Fund'}
                 </div>
               </div>
-              <p className="text-sm leading-7 text-[#0F3D2E]/80 mt-6">{descFor(selectedProduct)}</p>
+              <SafeRichText html={descFor(selectedProduct)} className="text-sm leading-7 text-[#0F3D2E]/80 mt-6" />
 
               <div className="mt-6 space-y-3">
-                <button
-                  onClick={() => addToBag(selectedProduct)}
-                  className="w-full bg-[#0F3D2E] text-white rounded-full py-4 font-semibold text-sm tracking-wide hover:bg-[#1A5C45] transition shadow-lg flex items-center justify-center gap-2 active:scale-[0.98]"
-                >
-                  <ShoppingBag size={18} /> {t.product.addToBag} — {formatPrice(selectedProduct.price_thb, currency)}
-                </button>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={() => addToBag(selectedProduct)}
+                    disabled={selectedProduct.stock === 0}
+                    className="flex-1 bg-[#0F3D2E] text-white rounded-full py-4 px-6 font-semibold text-sm tracking-wide hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg flex items-center justify-center gap-2 active:scale-[0.98]"
+                  >
+                    <ShoppingBag size={18} /> {selectedProduct.stock === 0 ? t.product.soldOut : `${t.product.addToBag} — ${formatPrice(selectedProduct.price_thb, currency)}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleWishlist(selectedProduct)}
+                    aria-pressed={isInWishlist(selectedProduct.id)}
+                    aria-label={
+                      isInWishlist(selectedProduct.id)
+                        ? `Remove ${titleFor(selectedProduct)} from wishlist`
+                        : `Save ${titleFor(selectedProduct)} to wishlist`
+                    }
+                    className={`rounded-full px-6 py-4 font-semibold text-sm border transition flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
+                      isInWishlist(selectedProduct.id)
+                        ? 'bg-[#FFF8E8] border-[#C9A86A] text-[#0F3D2E] shadow-sm'
+                        : 'bg-white border-[#C9A86A]/35 text-[#0F3D2E] hover:bg-[#FFF8E8]'
+                    }`}
+                  >
+                    <Heart
+                      size={18}
+                      fill={isInWishlist(selectedProduct.id) ? '#C9A86A' : 'none'}
+                      className={isInWishlist(selectedProduct.id) ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'}
+                    />
+                    <span>
+                      {isInWishlist(selectedProduct.id)
+                        ? lang === 'TH'
+                          ? 'บันทึกในรายการโปรดแล้ว'
+                          : lang === 'FR'
+                            ? 'Enregistré en favoris'
+                            : 'Saved to Wishlist'
+                        : lang === 'TH'
+                          ? 'เพิ่มในรายการโปรด'
+                          : lang === 'FR'
+                            ? 'Ajouter aux favoris'
+                            : 'Save to Wishlist'}
+                    </span>
+                  </button>
+                </div>
                 <div className="grid grid-cols-3 gap-2 text-[11px] text-center">
                   <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><Truck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{lang === 'TH' ? 'ส่งฟรี' : lang === 'FR' ? 'Livraison gratuite' : 'Free Shipping'}</div><div className="text-[#8B7355]">2-4 days</div></div>
                   <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><RotateCcw size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{lang === 'TH' ? 'คืนฟรี' : lang === 'FR' ? 'Retours gratuits' : 'Free Returns'}</div><div className="text-[#8B7355]">30 days</div></div>
@@ -656,10 +1176,43 @@ export default function App() {
             </div>
           </div>
         </section>
+        )
+      })()}
+
+      {/* WISHLIST SECTION */}
+      {view === 'wishlist' && (
+        <WishlistSection
+          items={wishlistProducts}
+          currency={currency}
+          lang={lang}
+          onRemove={toggleWishlist}
+          onAddToBag={addToBag}
+          onSelectProduct={openProduct}
+          onAddAllToBag={addAllWishlistToBag}
+          onClearWishlist={clearWishlist}
+          onBrowseMarketplace={() => setView('marketplace')}
+        />
+      )}
+
+      {/* MY ORDERS SECTION */}
+      {view === 'orders' && (
+        <MyOrdersSection
+          lang={lang}
+          currency={currency}
+          onBrowseMarketplace={() => setView('marketplace')}
+          toast={toast}
+        />
       )}
 
       {/* IMPACT DASHBOARD */}
-      {view === 'impact' && (
+      {view === 'impact' && (() => {
+        const byDateSeries = impact && impact.byDate.length > 0 ? impact.byDate : DEFAULT_IMPACT_BY_DATE
+        const byCountrySeries = impact && impact.byCountry.length > 0 ? impact.byCountry : DEFAULT_IMPACT_BY_COUNTRY
+        const byCategorySeries = impact && impact.byCategory.length > 0 ? impact.byCategory : DEFAULT_IMPACT_BY_CATEGORY
+        const recentSeries = impact && impact.recent.length > 0 ? impact.recent : DEFAULT_IMPACT_RECENT
+        const maxAmount = Math.max(...byDateSeries.map(x => x.amount), 3500)
+
+        return (
         <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="text-center max-w-3xl mx-auto">
             <div className="inline-flex items-center gap-2 bg-[#0F3D2E] text-[#C9A86A] rounded-full px-4 py-1.5 text-[11px] tracking-[0.16em] font-semibold">
@@ -689,11 +1242,10 @@ export default function App() {
             <div className="lg:col-span-2 glass-card rounded-[20px] p-6">
               <h3 className="font-semibold flex items-center gap-2"><TrendingUp size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'การบริจาคตามวันที่ (14 วันล่าสุด)' : lang === 'FR' ? 'Dons par date (14 derniers jours)' : 'Donations by Date (Last 14 Days)'}</h3>
               <div className="mt-6 flex items-end gap-1 h-32">
-                {(impact?.byDate || Array.from({ length: 14 }, (_, i) => ({ date: `Day ${i + 1}`, amount: Math.floor(Math.random() * 3000 + 500) }))).map((d: any, i: number) => {
-                  const max = Math.max(...(impact?.byDate || [{ amount: 3500 }]).map((x: any) => x.amount), 3500)
-                  const h = Math.max(8, (d.amount / max) * 100)
+                {byDateSeries.map((d, i) => {
+                  const h = Math.max(8, (d.amount / maxAmount) * 100)
                   return (
-                    <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                    <div key={`${d.date}-${i}`} className="flex-1 flex flex-col items-center gap-1">
                       <div className="w-full rounded-t-lg bg-gradient-to-t from-[#0F3D2E] to-[#C9A86A] transition-all hover:opacity-80" style={{ height: `${h}%`, minHeight: 8 }} title={`${d.date}: ${d.amount} THB`} />
                       <span className="text-[8px] text-[#8B7355] hidden sm:block truncate w-full text-center">{d.date.slice(5)}</span>
                     </div>
@@ -702,7 +1254,7 @@ export default function App() {
               </div>
               <div className="mt-4 flex items-center gap-4 text-[11px] text-[#8B7355]">
                 <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#0F3D2E]" /> Donations</span>
-                <span className="flex items-center gap-1"><Clock size={12} /> Updated live via Shopify webhooks</span>
+                <span className="flex items-center gap-1"><Clock size={12} /> Updated live via Ledger</span>
               </div>
             </div>
 
@@ -710,10 +1262,10 @@ export default function App() {
               <div className="glass-card rounded-[20px] p-6">
                 <h3 className="font-semibold flex items-center gap-2"><Globe size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ตามประเทศ' : lang === 'FR' ? 'Par pays' : 'By Country'}</h3>
                 <div className="mt-4 space-y-3">
-                  {(impact?.byCountry || [{ country: 'Thailand', amount: 45200 }, { country: 'France', amount: 32100 }, { country: 'USA', amount: 28900 }, { country: 'Singapore', amount: 18700 }]).slice(0, 5).map((c: any) => (
+                  {byCountrySeries.slice(0, 5).map(c => (
                     <div key={c.country} className="flex items-center justify-between">
                       <span className="text-sm">{c.country}</span>
-                      <span className="text-xs font-semibold bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-2.5 py-1">{c.amount.toLocaleString()} THB</span>
+                      <span className="text-xs font-semibold bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-2.5 py-1 tabular-nums">{c.amount.toLocaleString()} THB</span>
                     </div>
                   ))}
                 </div>
@@ -721,10 +1273,10 @@ export default function App() {
               <div className="glass-card rounded-[20px] p-6">
                 <h3 className="font-semibold flex items-center gap-2"><Gift size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ตามหมวดหมู่' : lang === 'FR' ? 'Par catégorie' : 'By Category'}</h3>
                 <div className="mt-4 space-y-3">
-                  {(impact?.byCategory || [{ category: 'apparel', amount: 38900 }, { category: 'bags', amount: 29800 }, { category: 'shoes', amount: 18200 }]).slice(0, 5).map((c: any) => (
+                  {byCategorySeries.slice(0, 5).map(c => (
                     <div key={c.category} className="flex items-center justify-between">
                       <span className="text-sm capitalize">{c.category}</span>
-                      <span className="text-xs font-semibold bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-2.5 py-1">{c.amount.toLocaleString()} THB</span>
+                      <span className="text-xs font-semibold bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-2.5 py-1 tabular-nums">{c.amount.toLocaleString()} THB</span>
                     </div>
                   ))}
                 </div>
@@ -733,21 +1285,22 @@ export default function App() {
           </div>
 
           <div className="mt-6 glass rounded-[20px] p-6 border border-[#C9A86A]/20">
-            <h3 className="font-semibold flex items-center gap-2"><Zap size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ธุรกรรมล่าสุด (บันทึกอัตโนมัติจาก Shopify)' : lang === 'FR' ? 'Transactions récentes (enregistrées via Shopify)' : 'Recent Contributions (Auto-recorded via Shopify)'}</h3>
+            <h3 className="font-semibold flex items-center gap-2"><Zap size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ธุรกรรมล่าสุด' : lang === 'FR' ? 'Contributions récentes' : 'Recent Contributions'}</h3>
             <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(impact?.recent || Array.from({ length: 6 }, (_, i) => ({ id: i, amount_thb: 890 + i * 120, country: ['Thailand', 'France', 'USA'][i % 3], category: ['apparel', 'bags', 'shoes'][i % 3], created_at: new Date(Date.now() - i * 3600000).toISOString() }))).map((r: any) => (
-                <div key={r.id || r.order_id} className="bg-white rounded-2xl p-4 border border-[#C9A86A]/10 flex items-center justify-between">
+              {recentSeries.map(r => (
+                <div key={r.id || r.orderId} className="bg-white rounded-2xl p-4 border border-[#C9A86A]/10 flex items-center justify-between">
                   <div>
                     <div className="text-xs font-semibold">{r.country} • {r.category}</div>
-                    <div className="text-[11px] text-[#8B7355]">{new Date(r.created_at).toLocaleDateString()} • Shopify ✓</div>
+                    <div className="text-[11px] text-[#8B7355]">{new Date(r.created_at).toLocaleDateString()} • Verified ✓</div>
                   </div>
-                  <span className="text-sm font-bold text-emerald-700">+{r.amount_thb} THB</span>
+                  <span className="text-sm font-bold text-emerald-700 tabular-nums">+{r.amount_thb} THB</span>
                 </div>
               ))}
             </div>
           </div>
         </section>
-      )}
+        )
+      })()}
 
       {/* KIDS SAFARI */}
       {view === 'kids' && (
@@ -762,8 +1315,8 @@ export default function App() {
                 <h1 className="font-display text-4xl font-light mt-4">{t.kids.title}</h1>
                 <p className="text-white/70 text-sm mt-2 max-w-xl">{t.kids.subtitle}</p>
                 <div className="flex items-center gap-3 mt-4">
-                  <span className="bg-[#C9A86A] text-[#0F3D2E] rounded-full px-3 py-1.5 text-xs font-bold flex items-center gap-1"><Trophy size={12} /> {quizScore} pts</span>
-                  <span className="bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs font-medium">Level 3 Explorer</span>
+                  <span className="bg-[#C9A86A] text-[#0F3D2E] rounded-full px-3 py-1.5 text-xs font-bold flex items-center gap-1"><Trophy size={12} /> {kidsProgress.score} pts</span>
+                  <span className="bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs font-medium">Level {explorerLevel} Explorer</span>
                 </div>
               </div>
               <img src="https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=400&q=80" alt="Kids safari" className="w-full lg:w-72 h-48 object-cover rounded-[20px] border-2 border-white/20" />
@@ -771,12 +1324,12 @@ export default function App() {
           </div>
 
           <div className="flex gap-2 mt-6 bg-white rounded-full p-1.5 w-fit border border-[#C9A86A]/15">
-            {[
+            {([
               { id: 'quiz', label: t.kids.quiz, icon: BookOpen },
               { id: 'badges', label: t.kids.badges, icon: Award },
               { id: 'missions', label: t.kids.missions, icon: Target },
-            ].map(tab => (
-              <button key={tab.id} onClick={() => setKidsTab(tab.id as any)} className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold transition ${kidsTab === tab.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/60 hover:text-[#0F3D2E]'}`}>
+            ] as const).map(tab => (
+              <button key={tab.id} onClick={() => setKidsTab(tab.id)} className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold transition ${kidsTab === tab.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/60 hover:text-[#0F3D2E]'}`}>
                 <tab.icon size={14} /> {tab.label}
               </button>
             ))}
@@ -786,22 +1339,28 @@ export default function App() {
             <div className="mt-6 grid lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 glass-card rounded-[24px] p-6 sm:p-8">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] tracking-[0.14em] font-bold text-[#C9A86A]">QUESTION {quizIdx + 1} • 50 PTS</span>
-                  <span className="text-xs bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-3 py-1">Score: {quizScore}</span>
+                  <span className="text-[11px] tracking-[0.14em] font-bold text-[#C9A86A]">QUESTION {(quizIdx % activeQuizzes.length) + 1} / {activeQuizzes.length} • {currentQuiz.points} PTS</span>
+                  <span className="text-xs bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-3 py-1">Score: {kidsProgress.score}</span>
                 </div>
-                <h3 className="font-display text-xl font-medium mt-4">{currentQuiz.q}</h3>
+                <h3 className="font-display text-xl font-medium mt-4">{currentQuiz.question}</h3>
                 <div className="grid gap-3 mt-6">
-                  {currentQuiz.options.map((opt: string, i: number) => {
+                  {currentQuiz.options.map((opt, i) => {
                     const isSelected = quizAnswered === i
-                    const isCorrect = currentQuiz.correct === i
+                    const isCorrect = currentQuiz.correct_index === i
                     const showResult = quizAnswered !== null
                     return (
                       <button
-                        key={i}
+                        key={opt}
                         onClick={() => {
                           if (quizAnswered !== null) return
                           setQuizAnswered(i)
-                          if (i === currentQuiz.correct) setQuizScore(s => s + currentQuiz.points)
+                          if (i === currentQuiz.correct_index && !kidsProgress.answeredQuizIds.includes(currentQuiz.id)) {
+                            setKidsProgress(prev => ({
+                              ...prev,
+                              score: prev.score + currentQuiz.points,
+                              answeredQuizIds: [...prev.answeredQuizIds, currentQuiz.id],
+                            }))
+                          }
                         }}
                         className={`text-left p-4 rounded-2xl border-2 flex items-center justify-between transition ${!showResult ? 'bg-white border-[#C9A86A]/15 hover:border-[#C9A86A] hover:bg-[#FFFBF0]' : isCorrect ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : isSelected ? 'bg-red-50 border-red-400 text-red-700' : 'bg-white border-[#C9A86A]/10 opacity-60'}`}
                       >
@@ -814,7 +1373,7 @@ export default function App() {
                 </div>
                 {quizAnswered !== null && (
                   <div className="mt-4 bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-2xl p-4">
-                    <p className="text-xs font-semibold text-[#0F3D2E]">{quizAnswered === currentQuiz.correct ? '✓ Correct!' : '✗ Not quite'} — {currentQuiz.explanation}</p>
+                    <p className="text-xs font-semibold text-[#0F3D2E]">{quizAnswered === currentQuiz.correct_index ? '✓ Correct!' : '✗ Not quite'} — {currentQuiz.explanation}</p>
                     <button onClick={() => { setQuizIdx(i => i + 1); setQuizAnswered(null) }} className="mt-3 bg-[#0F3D2E] text-white px-5 py-2 rounded-full text-xs font-semibold">Next Question →</button>
                   </div>
                 )}
@@ -822,12 +1381,16 @@ export default function App() {
               <div className="glass rounded-[24px] p-6 bg-gradient-to-br from-[#FFF8E8] to-white border border-[#C9A86A]/20">
                 <h4 className="font-semibold flex items-center gap-2"><Trophy size={16} className="text-[#C9A86A]" /> Your Progress</h4>
                 <div className="mt-4 space-y-3">
-                  <div className="flex justify-between text-xs"><span>Explorer Level</span><span className="font-bold">3 / 5</span></div>
-                  <div className="h-2 bg-[#C9A86A]/20 rounded-full overflow-hidden"><div className="h-full bg-[#C9A86A] rounded-full" style={{ width: '60%' }} /></div>
+                  <div className="flex justify-between text-xs"><span>Explorer Level</span><span className="font-bold">{explorerLevel} / 5</span></div>
+                  <div className="h-2 bg-[#C9A86A]/20 rounded-full overflow-hidden"><div className="h-full bg-[#C9A86A] rounded-full transition-all" style={{ width: `${Math.min(100, explorerLevel * 20)}%` }} /></div>
                   <div className="grid grid-cols-3 gap-2 pt-2">
-                    {['🐆', '🌿', '⭐'].map(e => <div key={e} className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3 text-center text-xl">{e}</div>)}
+                    {kidsBadges.slice(0, 3).map(b => (
+                      <div key={b.id} className={`bg-white border rounded-2xl p-3 text-center text-xl ${isBadgeEarned(b) ? 'border-[#C9A86A]' : 'border-[#C9A86A]/15 opacity-50'}`} title={b.name}>
+                        {b.icon}
+                      </div>
+                    ))}
                   </div>
-                  <button onClick={() => setKidsTab('badges')} className="w-full mt-2 bg-white border border-[#C9A86A]/20 rounded-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2"><Award size={14} /> View Badges</button>
+                  <button onClick={() => setKidsTab('badges')} className="w-full mt-2 bg-white border border-[#C9A86A]/20 rounded-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2"><Award size={14} /> View Badges ({kidsBadges.filter(isBadgeEarned).length}/{kidsBadges.length})</button>
                 </div>
               </div>
             </div>
@@ -835,43 +1398,54 @@ export default function App() {
 
           {kidsTab === 'badges' && (
             <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-              {[
-                { name: 'Leopard Spotter', icon: '🐆', rarity: 'Common', earned: true, desc: 'Complete first quiz' },
-                { name: 'Jungle Guardian', icon: '🌿', rarity: 'Rare', earned: true, desc: 'Learn 5 facts' },
-                { name: 'Rosette Master', icon: '✦', rarity: 'Epic', earned: false, desc: 'Score 500 points' },
-                { name: 'Wild Protector', icon: '🛡️', rarity: 'Legendary', earned: false, desc: 'Complete all missions' },
-                { name: 'Night Prowler', icon: '🌙', rarity: 'Rare', earned: true, desc: 'Night quiz streak' },
-                { name: 'Conservation Hero', icon: '💚', rarity: 'Epic', earned: false, desc: 'Donate via parents' },
-              ].map(b => (
-                <div key={b.name} className={`rounded-[20px] p-5 border-2 text-center ${b.earned ? 'bg-white border-[#C9A86A] shadow-md' : 'bg-white/60 border-[#C9A86A]/15 opacity-70'}`}>
-                  <div className="text-3xl">{b.icon}</div>
-                  <div className="font-semibold text-sm mt-2">{b.name}</div>
-                  <div className={`text-[10px] font-bold tracking-widest mt-1 px-2 py-0.5 rounded-full inline-block ${b.rarity === 'Legendary' ? 'bg-amber-500 text-white' : b.rarity === 'Epic' ? 'bg-purple-500 text-white' : b.rarity === 'Rare' ? 'bg-blue-500 text-white' : 'bg-[#C9A86A] text-white'}`}>{b.rarity}</div>
-                  <div className="text-[11px] text-[#8B7355] mt-2">{b.desc}</div>
-                  {b.earned && <div className="mt-3 text-[11px] font-bold text-emerald-600 flex items-center justify-center gap-1"><Check size={12} /> Earned</div>}
-                </div>
-              ))}
+              {kidsBadges.map(b => {
+                const earned = isBadgeEarned(b)
+                return (
+                  <div key={b.id} className={`rounded-[20px] p-5 border-2 text-center ${earned ? 'bg-white border-[#C9A86A] shadow-md' : 'bg-white/60 border-[#C9A86A]/15 opacity-70'}`}>
+                    <div className="text-3xl">{b.icon}</div>
+                    <div className="font-semibold text-sm mt-2">{b.name}</div>
+                    <div className={`text-[10px] font-bold tracking-widest mt-1 px-2 py-0.5 rounded-full inline-block ${b.rarity === 'Legendary' ? 'bg-amber-500 text-white' : b.rarity === 'Epic' ? 'bg-purple-500 text-white' : b.rarity === 'Rare' ? 'bg-blue-500 text-white' : 'bg-[#C9A86A] text-white'}`}>{b.rarity}</div>
+                    <div className="text-[11px] text-[#8B7355] mt-2">{b.desc}</div>
+                    {earned && <div className="mt-3 text-[11px] font-bold text-emerald-600 flex items-center justify-center gap-1"><Check size={12} /> Earned</div>}
+                  </div>
+                )
+              })}
             </div>
           )}
 
           {kidsTab === 'missions' && (
             <div className="mt-6 grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[
-                { title: 'Draw Your Leopard', icon: '🎨', progress: 100, reward: '50 pts + Rosette Badge', desc: 'Create leopard art and share with family' },
-                { title: 'Habitat Explorer', icon: '🗺️', progress: 60, reward: '30 pts', desc: 'Learn about 3 leopard habitats' },
-                { title: 'Quiz Champion', icon: '🧠', progress: 33, reward: '100 pts + Trophy', desc: 'Answer 10 quizzes correctly' },
-              ].map(m => (
-                <div key={m.title} className="glass-card rounded-[20px] p-6">
-                  <div className="text-2xl">{m.icon}</div>
-                  <h4 className="font-semibold mt-2">{m.title}</h4>
-                  <p className="text-xs text-[#8B7355] mt-1">{m.desc}</p>
-                  <div className="mt-4">
-                    <div className="flex justify-between text-[11px] font-medium"><span>Progress</span><span>{m.progress}%</span></div>
-                    <div className="h-2 bg-[#C9A86A]/15 rounded-full overflow-hidden mt-1"><div className="h-full bg-[#0F3D2E] rounded-full transition-all" style={{ width: `${m.progress}%` }} /></div>
+              {kidsMissions.map(m => {
+                const completed = kidsProgress.completedMissionIds.includes(m.id) || m.progress >= 100
+                const pct = completed ? 100 : m.progress
+                return (
+                  <div key={m.id} className="glass-card rounded-[20px] p-6 flex flex-col justify-between">
+                    <div>
+                      <div className="text-2xl">{m.icon}</div>
+                      <h4 className="font-semibold mt-2">{m.title}</h4>
+                      <p className="text-xs text-[#8B7355] mt-1">{m.desc}</p>
+                      <div className="mt-4">
+                        <div className="flex justify-between text-[11px] font-medium"><span>Progress</span><span>{pct}%</span></div>
+                        <div className="h-2 bg-[#C9A86A]/15 rounded-full overflow-hidden mt-1"><div className="h-full bg-[#0F3D2E] rounded-full transition-all" style={{ width: `${pct}%` }} /></div>
+                      </div>
+                    </div>
+                    <div className="mt-4 flex items-center justify-between gap-2">
+                      <div className="text-[11px] bg-[#FFF8E8] border border-[#C9A86A]/15 rounded-full px-3 py-1.5 inline-flex items-center gap-1"><Gift size={12} className="text-[#C9A86A]" /> {m.reward}</div>
+                      {completed ? (
+                        <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1"><Check size={12} /> Completed</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => completeMission(m)}
+                          className="bg-[#0F3D2E] text-white rounded-full px-3.5 py-1.5 text-[11px] font-semibold hover:bg-[#1A5C45] transition"
+                        >
+                          Complete Mission
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="mt-3 text-[11px] bg-[#FFF8E8] border border-[#C9A86A]/15 rounded-full px-3 py-1.5 inline-flex items-center gap-1"><Gift size={12} className="text-[#C9A86A]" /> {m.reward}</div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </section>
@@ -917,58 +1491,55 @@ export default function App() {
         <AdminDashboard toast={toast} onClose={() => setView('home')} onCatalogUpdated={loadStorefrontData} />
       )}
 
-      {/* LEGAL */}
+      {/* LEGAL & CLIENT SERVICES */}
       {view === 'legal' && (
-        <section className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="flex gap-2 bg-white border border-[#C9A86A]/15 rounded-full p-1 w-fit">
-            <button onClick={() => setLegalTab('privacy')} className={`px-5 py-2 rounded-full text-xs font-semibold ${legalTab === 'privacy' ? 'bg-[#0F3D2E] text-white' : 'text-[#8B7355]'}`}>Privacy Policy</button>
-            <button onClick={() => setLegalTab('terms')} className={`px-5 py-2 rounded-full text-xs font-semibold ${legalTab === 'terms' ? 'bg-[#0F3D2E] text-white' : 'text-[#8B7355]'}`}>Terms of Service</button>
-          </div>
-          <div className="glass-card rounded-[20px] p-6 sm:p-8 mt-6 prose prose-sm max-w-none">
-            {legalTab === 'privacy' ? (
-              <>
-                <h1 className="font-display text-2xl font-semibold">Privacy Policy</h1>
-                <p className="text-xs text-[#8B7355]">Last updated: 20 November 2026</p>
-                <p className="text-sm leading-6 mt-4">Rosette Bazaar respects your privacy. We collect only what’s needed to fulfill your order via Shopify Checkout, process payments, and record your 3% conservation contribution. We never sell your data. Shopify, Stripe, and PayPal handle payment securely.</p>
-                <h3 className="font-semibold mt-6">Data We Collect</h3>
-                <ul className="text-sm leading-6 list-disc pl-5 text-[#0F3D2E]/80"><li>Email and shipping address for order fulfillment</li><li>Currency preference (synced to Shopify storefront)</li><li>Anonymized impact ledger entries (country, category, amount)</li></ul>
-              </>
-            ) : (
-              <>
-                <h1 className="font-display text-2xl font-semibold">Terms of Service</h1>
-                <p className="text-xs text-[#8B7355]">Last updated: 20 November 2026</p>
-                <p className="text-sm leading-6 mt-4">By using Rosette Bazaar, you agree to our luxury marketplace terms. All products are curated leopard-print items from verified ateliers. Prices are displayed in your selected currency and charged via Shopify Checkout. 3% of every sale is donated to the Leopard Preservation Fund.</p>
-                <h3 className="font-semibold mt-6">Shopify Checkout</h3>
-                <p className="text-sm leading-6 text-[#0F3D2E]/80">Checkout is powered by Shopify. By completing a purchase, you also agree to Shopify’s terms. PromptPay QR is available for Thai customers.</p>
-              </>
-            )}
-          </div>
-        </section>
+        <LegalInfoSection
+          activeTab={legalTab}
+          onTabChange={setLegalTab}
+          lang={lang}
+          onOpenConcierge={() => setConciergeOpen(true)}
+        />
       )}
 
       {/* CART DRAWER - Shopify Checkout Flow */}
       {cartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-[#0F3D2E]/30 backdrop-blur-sm" onClick={() => setCartOpen(false)} aria-hidden="true" />
+          <div className="absolute inset-0 bg-[#0F3D2E]/30 backdrop-blur-sm" onClick={closeCartDrawer} aria-hidden="true" />
           <div className="relative w-full max-w-[440px] bg-[#FFFBF0] h-full shadow-2xl flex flex-col animate-in slide-in-from-right">
             <div className="flex items-center justify-between p-5 border-b border-[#C9A86A]/15">
               <h2 className="font-display text-xl font-semibold flex items-center gap-2">
                 <ShoppingBag size={18} className="text-[#C9A86A]" /> {t.cart.title} <span className="bg-[#0F3D2E] text-white text-xs px-2 py-0.5 rounded-full">{cartCount}</span>
               </h2>
-              <button onClick={() => setCartOpen(false)} className="w-8 h-8 rounded-full bg-white border border-[#C9A86A]/20 flex items-center justify-center hover:bg-[#FFF8E8]" aria-label="Close cart"><X size={16} /></button>
+              <button onClick={closeCartDrawer} className="w-8 h-8 rounded-full bg-white border border-[#C9A86A]/20 flex items-center justify-center hover:bg-[#FFF8E8]" aria-label="Close cart"><X size={16} /></button>
             </div>
 
-            {checkoutStep === 'success' ? (
+            {checkoutStep === 'success' && lastConfirmedOrder ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
                 <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center"><Check size={28} className="text-emerald-600" /></div>
                 <h3 className="font-display text-2xl font-semibold mt-4">{lang === 'TH' ? 'ขอบคุณค่ะ!' : lang === 'FR' ? 'Merci !' : 'Thank You!'}</h3>
                 <p className="text-sm text-[#8B7355] mt-2 leading-6">{lang === 'TH' ? 'คำสั่งซื้อของคุณได้รับการยืนยันแล้ว ใบเสร็จ PDF กำลังดาวน์โหลด และการบริจาค 3% ถูกบันทึกแล้ว' : lang === 'FR' ? 'Votre commande est confirmée. Reçu PDF en téléchargement et don de 3% enregistré.' : 'Your order is confirmed. PDF receipt downloading and 3% donation recorded.'}</p>
                 <div className="mt-6 bg-white border border-[#C9A86A]/15 rounded-2xl p-4 w-full text-left text-xs space-y-2">
-                  <div className="flex justify-between"><span className="text-[#8B7355]">Order</span><span className="font-semibold">#RB-{Date.now().toString().slice(-6)}</span></div>
-                  <div className="flex justify-between"><span className="text-[#8B7355]">{t.cart.donation}</span><span className="font-semibold text-emerald-700">{formatPrice(donationTHB, currency)}</span></div>
-                  <div className="flex justify-between font-bold border-t border-[#C9A86A]/15 pt-2"><span>{t.cart.total}</span><span>{formatPrice(subtotalTHB, currency)}</span></div>
+                  <div className="flex justify-between"><span className="text-[#8B7355]">Order</span><span className="font-semibold tabular-nums">#{lastConfirmedOrder.id.slice(0, 12)}</span></div>
+                  <div className="flex justify-between"><span className="text-[#8B7355]">{t.cart.donation}</span><span className="font-semibold text-emerald-700 tabular-nums">{formatPrice(lastConfirmedOrder.donation_thb, currency)}</span></div>
+                  <div className="flex justify-between font-bold border-t border-[#C9A86A]/15 pt-2"><span>{t.cart.total}</span><span className="tabular-nums">{formatPrice(lastConfirmedOrder.total_thb, currency)}</span></div>
                 </div>
-                <button onClick={() => { setCart([]); setCartOpen(false); setCheckoutStep('cart'); setView('marketplace') }} className="mt-6 w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm">{t.cart.continue}</button>
+                <div className="mt-5 w-full space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void generateReceiptPDF(lastConfirmedOrder, lang)}
+                    className="w-full bg-white border border-[#C9A86A]/40 text-[#0F3D2E] rounded-full py-2.5 font-semibold text-xs hover:bg-[#FFF8E8] transition flex items-center justify-center gap-2"
+                  >
+                    <Receipt size={14} className="text-[#C9A86A]" /> Download PDF Receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setView('orders') }}
+                    className="w-full bg-[#C9A86A] text-[#0F3D2E] rounded-full py-3 font-semibold text-sm hover:bg-[#E8C99A] transition"
+                  >
+                    View {t.nav.orders}
+                  </button>
+                  <button onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setView('marketplace') }} className="w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm">{t.cart.continue}</button>
+                </div>
               </div>
             ) : cart.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
@@ -1010,7 +1581,7 @@ export default function App() {
                           <LogIn size={14} className="text-[#C9A86A]" /> Sign in with Google to save order
                         </button>
                       )}
-                      <label className="block text-xs font-medium">Email *<input value={email} onChange={e => setEmail(e.target.value)} placeholder="you@email.com" className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" /></label>
+                      <label className="block text-xs font-medium">Email *<input value={effectiveCheckoutEmail} onChange={e => setEmailOverride(e.target.value)} placeholder="you@email.com" className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" /></label>
                       <label className="block text-xs font-medium">Shipping Country
                         <select value={country} onChange={e => setCountry(e.target.value)} className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm bg-white">
                           <option>Thailand</option><option>France</option><option>USA</option><option>UK</option><option>Singapore</option><option>Japan</option><option>UAE</option>
@@ -1073,17 +1644,21 @@ export default function App() {
             </div>
             <div className="bg-[#0F3D2E] rounded-2xl p-4 text-center">
               <div className="bg-white rounded-xl p-4 mx-auto w-fit">
-                <div className="w-48 h-48 bg-gradient-to-br from-[#0F3D2E] to-[#1A5C45] rounded-xl flex flex-col items-center justify-center text-white p-4">
-                  <QrCode size={64} className="text-[#C9A86A]" />
-                  <div className="text-[10px] tracking-widest mt-2 font-mono break-all">{promptPayData.qrPayload.slice(0, 32)}...</div>
-                  <div className="text-xs font-bold mt-2">{formatPrice(subtotalTHB, currency)}</div>
-                </div>
+                {promptPayData.qrDataUrl ? (
+                  <img src={promptPayData.qrDataUrl} alt="PromptPay QR Code" className="w-48 h-48 rounded-lg mx-auto" />
+                ) : (
+                  <div className="w-48 h-48 bg-gradient-to-br from-[#0F3D2E] to-[#1A5C45] rounded-xl flex flex-col items-center justify-center text-white p-4">
+                    <QrCode size={64} className="text-[#C9A86A]" />
+                    <div className="text-[10px] tracking-widest mt-2 font-mono break-all">{promptPayData.qrPayload.slice(0, 32)}...</div>
+                  </div>
+                )}
+                <div className="text-xs font-bold text-[#0F3D2E] mt-2 tabular-nums">{formatPrice(subtotalTHB, currency)}</div>
               </div>
               <div className="text-[#C9A86A] text-xs font-semibold mt-3">{promptPayData.promptPayId}</div>
               <div className="text-white/70 text-[11px] mt-1">{promptPayData.instructions}</div>
             </div>
             <div className="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs leading-5">
-              <span className="font-bold">Regional add-on:</span> Scan with Bangkok Bank, KBank, SCB, or any Thai banking app. Expires in 15 minutes.
+              <span className="font-bold">Thai PromptPay EMVCo QR:</span> Scan with Bangkok Bank, KBank, SCB, or any Thai banking app. Expires in 15 minutes.
             </div>
             <button onClick={() => { setShowPromptPay(false); void handleShopifyCheckout('promptpay') }} className="w-full mt-4 bg-[#0F3D2E] text-white rounded-full py-3 text-sm font-semibold">I’ve Paid — Confirm Order</button>
           </div>
@@ -1091,13 +1666,16 @@ export default function App() {
       )}
 
       {/* Toasts */}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2 pointer-events-none">
+      <div className="fixed top-24 right-4 z-50 space-y-2 pointer-events-none">
         {toasts.map((msg, i) => (
           <div key={i} className="bg-[#0F3D2E] text-white px-4 py-3 rounded-full shadow-xl text-sm font-medium flex items-center gap-2 pointer-events-auto">
             <span className="w-6 h-6 rounded-full bg-[#C9A86A] flex items-center justify-center text-[#0F3D2E]"><Check size={12} /></span> {msg}
           </div>
         ))}
       </div>
+
+      {/* Floating Chat with Concierge */}
+      <ConciergeChat lang={lang} isOpen={conciergeOpen} onOpenChange={setConciergeOpen} />
 
       {/* Footer */}
       <footer className="mt-12 bg-[#0F3D2E] text-[#FFF8E7] relative overflow-hidden">
@@ -1111,19 +1689,75 @@ export default function App() {
               </div>
               <p className="text-xs text-white/60 mt-4 leading-6">{t.footer.tagline} — {lang === 'TH' ? 'ตลาดลักชัวรีลายเสือดาวแห่งเดียวในโลก' : lang === 'FR' ? 'Le seul marché de luxe léopard au monde' : "The world's only leopard-print luxury marketplace."}</p>
               <div className="flex gap-2 mt-4">
-                {['IG', 'TT', 'X'].map(s => <a key={s} href="#" className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-[11px] hover:bg-white/15 transition" aria-label={s}>{s}</a>)}
+                {[
+                  { code: 'IG', label: 'Instagram @rosette.bazaar' },
+                  { code: 'TT', label: 'TikTok @rosette.bazaar' },
+                  { code: 'X', label: 'X @rosettebazaar' },
+                ].map(s => (
+                  <button
+                    key={s.code}
+                    type="button"
+                    onClick={() => toast(`Follow Maison Rosette — ${s.label}`)}
+                    className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-[11px] hover:bg-white/15 transition"
+                    aria-label={s.label}
+                  >
+                    {s.code}
+                  </button>
+                ))}
               </div>
             </div>
             {[
-              { title: lang === 'TH' ? 'สำรวจ' : lang === 'FR' ? 'Explorer' : 'Explore', links: [{ l: t.nav.marketplace, v: 'marketplace' }, { l: t.nav.impact, v: 'impact' }, { l: t.nav.kids, v: 'kids' }, { l: t.nav.about, v: 'about' }] },
-              { title: lang === 'TH' ? 'ช่วยเหลือ' : lang === 'FR' ? 'Aide' : 'Help', links: [{ l: 'Shipping & Returns', v: 'legal' }, { l: 'Size Guide', v: 'legal' }, { l: 'Contact Concierge', v: 'about' }, { l: 'FAQ', v: 'legal' }] },
-              { title: lang === 'TH' ? 'กฎหมาย' : lang === 'FR' ? 'Légal' : 'Legal', links: [{ l: 'Privacy Policy', v: 'legal' }, { l: 'Terms of Service', v: 'legal' }, { l: 'Cookie Preferences', v: 'legal' }, { l: 'Sitemap', v: 'legal' }] },
+              {
+                title: lang === 'TH' ? 'สำรวจ' : lang === 'FR' ? 'Explorer' : 'Explore',
+                links: [
+                  { l: t.nav.marketplace, v: 'marketplace' as const },
+                  { l: t.nav.wishlist, v: 'wishlist' as const },
+                  { l: t.nav.orders, v: 'orders' as const },
+                  { l: t.nav.impact, v: 'impact' as const },
+                  { l: t.nav.kids, v: 'kids' as const },
+                  { l: t.nav.about, v: 'about' as const },
+                ],
+              },
+              {
+                title: lang === 'TH' ? 'ช่วยเหลือ' : lang === 'FR' ? 'Aide' : 'Help',
+                links: [
+                  { l: 'Shipping & Returns', v: 'legal' as const, tab: 'shipping' as LegalTab },
+                  { l: 'Size Guide', v: 'legal' as const, tab: 'sizing' as LegalTab },
+                  { l: 'Contact Concierge', v: 'concierge' as const },
+                  { l: 'FAQ', v: 'legal' as const, tab: 'faq' as LegalTab },
+                ],
+              },
+              {
+                title: lang === 'TH' ? 'กฎหมาย' : lang === 'FR' ? 'Légal' : 'Legal',
+                links: [
+                  { l: 'Privacy Policy', v: 'legal' as const, tab: 'privacy' as LegalTab },
+                  { l: 'Terms of Service', v: 'legal' as const, tab: 'terms' as LegalTab },
+                  { l: 'Orders & Receipts', v: 'orders' as const },
+                ],
+              },
             ].map(col => (
               <div key={col.title}>
                 <div className="text-xs font-semibold tracking-[0.14em] text-[#C9A86A]">{col.title}</div>
                 <div className="mt-3 space-y-2">
                   {col.links.map(link => (
-                    <button key={link.l} onClick={() => { setView(link.v as View); window.scrollTo(0, 0) }} className="block text-xs text-white/70 hover:text-white text-left">{link.l}</button>
+                    <button
+                      key={link.l}
+                      type="button"
+                      onClick={() => {
+                        if (link.v === 'concierge') {
+                          setConciergeOpen(true)
+                        } else {
+                          if ('tab' in link && link.tab) {
+                            setLegalTab(link.tab)
+                          }
+                          setView(link.v)
+                          window.scrollTo(0, 0)
+                        }
+                      }}
+                      className="block text-xs text-white/70 hover:text-white text-left"
+                    >
+                      {link.l}
+                    </button>
                   ))}
                 </div>
               </div>

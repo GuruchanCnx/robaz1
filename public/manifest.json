@@ -1,1 +1,25 @@
-{"name":"Rosette Bazaar — Luxury Leopard Atelier","short_name":"Rosette Bazaar","description":"The world's only leopard-print luxury marketplace","start_url":"/","display":"standalone","background_color":"#FFFBF0","theme_color":"#0F3D2E","icons":[{"src":"/images/logo.png","sizes":"512x512","type":"image/png"}]}
+{
+  "id": "/",
+  "name": "Rosette Bazaar — Luxury Leopard Atelier",
+  "short_name": "Rosette",
+  "description": "The world's only leopard-print luxury marketplace. 47 ateliers worldwide — 3% to Leopard Preservation Fund.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFBF0",
+  "theme_color": "#0F3D2E",
+  "icons": [
+    {
+      "src": "/images/logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

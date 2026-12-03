@@ -3,7 +3,7 @@ import { ShieldCheck, Plus, Pencil, Trash2, Save, X, Upload, Image as ImageIcon,
 import { collection, getDocs, limit, query } from 'firebase/firestore'
 import RichTextEditor from './RichTextEditor'
 import { useFirebase } from './FirebaseProvider'
-import { db } from '../firebase'
+import { auth, db } from '../firebase'
 import {
   deleteProductFromFirestore,
   fetchImpactFromFirestore,
@@ -11,6 +11,7 @@ import {
   fetchProductsFromFirestore,
   saveProductToFirestore,
   seedCatalogToFirestore,
+  updateOrderStatusInFirestore,
   type ImpactStats,
   type OrderRecord,
   type ProductRecord,
@@ -35,50 +36,60 @@ export default function AdminDashboard({
   const [seeding, setSeeding] = useState(false)
   const [needsSeed, setNeedsSeed] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'impact'>('products')
   const [orders, setOrders] = useState<OrderRecord[]>([])
   const [impact, setImpact] = useState<ImpactStats | null>(null)
 
-  const fetchProducts = useCallback(async () => {
+  const refreshAdminData = useCallback(async () => {
+    if (!user) return
     setLoading(true)
     try {
-      const snap = await getDocs(query(collection(db, 'products'), limit(1)))
-      setNeedsSeed(snap.empty)
-      const data = await fetchProductsFromFirestore()
-      setProducts(data)
+      const [prodCheck, prods, ords, imp] = await Promise.all([
+        getDocs(query(collection(db, 'products'), limit(1))),
+        fetchProductsFromFirestore(),
+        fetchOrdersFromFirestore(user.uid, isAdmin),
+        fetchImpactFromFirestore(),
+      ])
+      setNeedsSeed(prodCheck.empty)
+      setProducts(prods)
+      setOrders(ords)
+      setImpact(imp)
     } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : 'Failed to load products')
+      toast(e instanceof Error ? e.message : 'Failed to load admin data')
     } finally {
       setLoading(false)
     }
-  }, [toast])
-
-  const fetchOrders = useCallback(async () => {
-    if (!user) return
-    try {
-      const d = await fetchOrdersFromFirestore(user.uid, isAdmin)
-      setOrders(d)
-    } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : 'Failed to load orders')
-    }
   }, [user, isAdmin, toast])
 
-  const fetchImpact = useCallback(async () => {
-    try {
-      const d = await fetchImpactFromFirestore()
-      setImpact(d)
-    } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : 'Failed to load impact ledger')
-    }
-  }, [toast])
-
   useEffect(() => {
-    if (authReady && user && isAdmin) {
-      fetchProducts()
-      fetchOrders()
-      fetchImpact()
+    if (!authReady || !user || !isAdmin) return
+    let active = true
+    const run = async () => {
+      try {
+        const [prodCheck, prods, ords, imp] = await Promise.all([
+          getDocs(query(collection(db, 'products'), limit(1))),
+          fetchProductsFromFirestore(),
+          fetchOrdersFromFirestore(user.uid, isAdmin),
+          fetchImpactFromFirestore(),
+        ])
+        if (!active) return
+        setNeedsSeed(prodCheck.empty)
+        setProducts(prods)
+        setOrders(ords)
+        setImpact(imp)
+      } catch (e: unknown) {
+        if (active) toast(e instanceof Error ? e.message : 'Failed to load admin data')
+      } finally {
+        if (active) setLoading(false)
+      }
     }
-  }, [authReady, user, isAdmin, fetchProducts, fetchOrders, fetchImpact])
+    void run()
+    return () => {
+      active = false
+    }
+  }, [authReady, user, isAdmin, toast])
 
   const handleSeed = async () => {
     setSeeding(true)
@@ -86,7 +97,7 @@ export default function AdminDashboard({
       await seedCatalogToFirestore()
       toast('Initial catalog seeded to Firestore ✓')
       setNeedsSeed(false)
-      await fetchProducts()
+      await refreshAdminData()
       onCatalogUpdated?.()
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : 'Seeding failed')
@@ -114,6 +125,7 @@ export default function AdminDashboard({
     })
     setIsNew(true)
   }
+
   const startEdit = (p: ProductRecord) => {
     setEditing({ ...p })
     setIsNew(false)
@@ -121,29 +133,45 @@ export default function AdminDashboard({
 
   const handlePhotoUpload = async (file: File) => {
     setUploading(true)
-    const reader = new FileReader()
-    reader.onload = async () => {
-      try {
-        const base64 = (reader.result as string).split(',')[1]
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileName: file.name, fileBase64: base64, contentType: file.type }),
-        })
-        const data = await res.json()
-        if (data.url) {
-          setEditing((prev) =>
-            prev ? { ...prev, image: data.url, images: [...(prev.images || []), data.url] } : prev
-          )
-          toast('Photo uploaded ✓')
-        }
-      } catch {
-        toast('Photo upload failed')
-      } finally {
+    try {
+      const token = await auth.currentUser?.getIdToken()
+      if (!token) {
+        toast('Admin sign-in required to upload images')
         setUploading(false)
+        return
       }
+      const reader = new FileReader()
+      reader.onload = async () => {
+        try {
+          const base64 = (reader.result as string).split(',')[1]
+          const res = await fetch('/api/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ fileName: file.name, fileBase64: base64, contentType: file.type }),
+          })
+          const data = await res.json()
+          if (res.ok && data.url) {
+            setEditing((prev) =>
+              prev ? { ...prev, image: data.url, images: [...(prev.images || []), data.url] } : prev
+            )
+            toast('Photo uploaded ✓')
+          } else {
+            toast(data.error || 'Photo upload failed')
+          }
+        } catch {
+          toast('Photo upload failed')
+        } finally {
+          setUploading(false)
+        }
+      }
+      reader.readAsDataURL(file)
+    } catch {
+      toast('Photo upload failed')
+      setUploading(false)
     }
-    reader.readAsDataURL(file)
   }
 
   const handleSave = async () => {
@@ -158,7 +186,7 @@ export default function AdminDashboard({
       toast(isNew ? 'Product created in Firestore ✓' : 'Product updated in Firestore ✓')
       setEditing(null)
       setNeedsSeed(false)
-      await fetchProducts()
+      await refreshAdminData()
       onCatalogUpdated?.()
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : 'Save failed')
@@ -167,14 +195,27 @@ export default function AdminDashboard({
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this product?')) return
     try {
       await deleteProductFromFirestore(id)
+      setConfirmDeleteId(null)
       toast('Product deleted from Firestore')
-      await fetchProducts()
+      await refreshAdminData()
       onCatalogUpdated?.()
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : 'Delete failed')
+    }
+  }
+
+  const handleOrderStatusChange = async (orderId: string, nextStatus: OrderRecord['status']) => {
+    setUpdatingOrderId(orderId)
+    try {
+      await updateOrderStatusInFirestore(orderId, nextStatus)
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o)))
+      toast(`Order #${orderId.slice(0, 8)} → ${nextStatus}`)
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : 'Failed to update status')
+    } finally {
+      setUpdatingOrderId(null)
     }
   }
 
@@ -199,6 +240,7 @@ export default function AdminDashboard({
           </p>
           <div className="mt-6 flex flex-col gap-2">
             <button
+              type="button"
               onClick={() => signIn().catch(() => toast('Google sign-in cancelled'))}
               className="w-full bg-[#0F3D2E] text-white rounded-full py-3 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#1A5C45] transition"
             >
@@ -206,6 +248,7 @@ export default function AdminDashboard({
             </button>
             {onClose && (
               <button
+                type="button"
                 onClick={onClose}
                 className="w-full bg-white border border-[#C9A86A]/25 rounded-full py-2.5 text-xs font-semibold text-[#8B7355] hover:text-[#0F3D2E]"
               >
@@ -231,6 +274,7 @@ export default function AdminDashboard({
           </p>
           <div className="mt-6 flex gap-2">
             <button
+              type="button"
               onClick={() => signOut()}
               className="flex-1 bg-white border border-[#C9A86A]/25 rounded-full py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5"
             >
@@ -238,6 +282,7 @@ export default function AdminDashboard({
             </button>
             {onClose && (
               <button
+                type="button"
                 onClick={onClose}
                 className="flex-1 bg-[#0F3D2E] text-white rounded-full py-2.5 text-xs font-semibold"
               >
@@ -272,10 +317,11 @@ export default function AdminDashboard({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="hidden sm:flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Live • {products.length} products
+          <span className="hidden sm:flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs tabular-nums">
+            {products.length} products
           </span>
           <button
+            type="button"
             onClick={() => signOut()}
             className="hidden sm:flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs hover:bg-white/20"
             title="Sign out"
@@ -284,7 +330,9 @@ export default function AdminDashboard({
           </button>
           {onClose && (
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close admin"
               className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center hover:bg-white/20"
             >
               <X size={16} />
@@ -303,6 +351,7 @@ export default function AdminDashboard({
             ].map((tab) => (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id as 'products' | 'orders' | 'impact')}
                 className={`flex items-center gap-2 px-5 py-2 rounded-full text-xs font-semibold transition ${
                   activeTab === tab.id ? 'bg-[#0F3D2E] text-white shadow' : 'text-[#8B7355] hover:text-[#0F3D2E]'
@@ -316,6 +365,7 @@ export default function AdminDashboard({
 
           {needsSeed && (
             <button
+              type="button"
               onClick={handleSeed}
               disabled={seeding}
               className="bg-[#C9A86A] text-[#0F3D2E] rounded-full px-5 py-2 text-xs font-bold flex items-center gap-2 hover:bg-[#E8C99A] transition shadow"
@@ -339,6 +389,7 @@ export default function AdminDashboard({
                 />
               </div>
               <button
+                type="button"
                 onClick={startNew}
                 className="bg-[#0F3D2E] text-white rounded-full px-6 py-2.5 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#1A5C45] shadow"
               >
@@ -361,7 +412,9 @@ export default function AdminDashboard({
                     )}
                   </h3>
                   <button
+                    type="button"
                     onClick={() => setEditing(null)}
+                    aria-label="Close editor"
                     className="w-8 h-8 rounded-full bg-[#FFF8E8] border border-[#C9A86A]/20 flex items-center justify-center"
                   >
                     <X size={14} />
@@ -439,15 +492,26 @@ export default function AdminDashboard({
                       placeholder="Bangkok, Thailand"
                     />
                   </label>
-                  <label className="text-xs font-semibold">
-                    Badge
-                    <input
-                      value={editing.badge || ''}
-                      onChange={(e) => setEditing({ ...editing, badge: e.target.value })}
-                      className="mt-1 w-full border border-[#C9A86A]/20 rounded-xl px-3 py-2.5 text-sm"
-                      placeholder="LIMITED / NEW"
-                    />
-                  </label>
+                  <div className="flex items-end gap-4">
+                    <label className="flex-1 text-xs font-semibold">
+                      Badge
+                      <input
+                        value={editing.badge || ''}
+                        onChange={(e) => setEditing({ ...editing, badge: e.target.value })}
+                        className="mt-1 w-full border border-[#C9A86A]/20 rounded-xl px-3 py-2.5 text-sm"
+                        placeholder="LIMITED / NEW"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 pb-2.5 text-xs font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editing.featured)}
+                        onChange={(e) => setEditing({ ...editing, featured: e.target.checked })}
+                        className="w-4 h-4 accent-[#0F3D2E]"
+                      />
+                      Featured on Home
+                    </label>
+                  </div>
                 </div>
 
                 <div className="mt-4">
@@ -468,9 +532,9 @@ export default function AdminDashboard({
                         {uploading ? 'Uploading...' : 'Upload Photo'}
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
                           className="hidden"
-                          onChange={(e) => e.target.files?.[0] && handlePhotoUpload(e.target.files[0])}
+                          onChange={(e) => e.target.files?.[0] && void handlePhotoUpload(e.target.files[0])}
                         />
                       </label>
                       <input
@@ -480,8 +544,34 @@ export default function AdminDashboard({
                         className="w-full border border-[#C9A86A]/20 rounded-xl px-3 py-2 text-xs"
                       />
                       <p className="text-[11px] text-[#8B7355]">
-                        Uploads to local <code className="bg-[#FFF8E8] px-1 rounded">/uploads</code> storage and saves URL in Firestore.
+                        Authenticated upload to <code className="bg-[#FFF8E8] px-1 rounded">/uploads</code> (PNG/JPG/WEBP/GIF up to 5 MB).
                       </p>
+                      {(editing.images?.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {(editing.images || []).map((imgUrl, idx) => (
+                            <div key={`${imgUrl}-${idx}`} className="relative w-12 h-12 rounded-xl overflow-hidden border border-[#C9A86A]/25">
+                              <img src={imgUrl} alt="" className="w-full h-full object-cover" />
+                              <button
+                                type="button"
+                                aria-label="Remove gallery photo"
+                                onClick={() =>
+                                  setEditing((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          images: (prev.images || []).filter((_, i) => i !== idx),
+                                        }
+                                      : prev
+                                  )
+                                }
+                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-[#0F3D2E]/90 text-white flex items-center justify-center"
+                              >
+                                <X size={10} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -515,6 +605,7 @@ export default function AdminDashboard({
 
                 <div className="flex gap-2 mt-6">
                   <button
+                    type="button"
                     onClick={handleSave}
                     disabled={saving}
                     className="flex-1 bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#1A5C45] disabled:opacity-50"
@@ -523,6 +614,7 @@ export default function AdminDashboard({
                     {saving ? 'Saving...' : isNew ? 'Create Product' : 'Save Changes'}
                   </button>
                   <button
+                    type="button"
                     onClick={() => setEditing(null)}
                     className="px-6 py-3 rounded-full border border-[#C9A86A]/20 bg-white text-sm font-semibold"
                   >
@@ -534,7 +626,7 @@ export default function AdminDashboard({
 
             <div className="mt-6 bg-white rounded-[20px] border border-[#C9A86A]/15 overflow-hidden">
               <div className="px-5 py-3 bg-[#FFFBF0] border-b border-[#C9A86A]/10 flex items-center justify-between">
-                <span className="text-xs font-bold tracking-[0.14em] text-[#0F3D2E]">{filtered.length} PRODUCTS</span>
+                <span className="text-xs font-bold tracking-[0.14em] text-[#0F3D2E] tabular-nums">{filtered.length} PRODUCTS</span>
                 <span className="text-[11px] text-[#8B7355]">Click pencil to edit • Synced with Firestore</span>
               </div>
               {loading ? (
@@ -547,7 +639,8 @@ export default function AdminDashboard({
                     <div key={p.id} className="flex items-center gap-4 p-4 hover:bg-[#FFFBF0]/50 transition">
                       <img
                         src={p.image}
-                        alt=""
+                        alt={p.title_en}
+                        referrerPolicy="no-referrer"
                         className="w-14 h-14 rounded-xl object-cover bg-[#FFF8E8] border border-[#C9A86A]/15"
                       />
                       <div className="flex-1 min-w-0">
@@ -556,7 +649,7 @@ export default function AdminDashboard({
                           {p.category} • {p.origin} • {p.stock} in stock {p.featured && '• Featured'}
                         </div>
                       </div>
-                      <div className="text-sm font-bold hidden sm:block">{p.price_thb.toLocaleString()} THB</div>
+                      <div className="text-sm font-bold hidden sm:block tabular-nums">{p.price_thb.toLocaleString()} THB</div>
                       <span
                         className={`hidden sm:inline text-[10px] font-bold px-2 py-1 rounded-full ${
                           p.stock > 5
@@ -566,19 +659,42 @@ export default function AdminDashboard({
                       >
                         {p.stock > 5 ? 'In Stock' : 'Low'}
                       </span>
-                      <div className="flex gap-1">
+                      <div className="flex items-center gap-1.5">
                         <button
+                          type="button"
                           onClick={() => startEdit(p)}
+                          aria-label={`Edit ${p.title_en}`}
                           className="w-8 h-8 rounded-full bg-[#0F3D2E] text-white flex items-center justify-center hover:bg-[#1A5C45]"
                         >
                           <Pencil size={12} />
                         </button>
-                        <button
-                          onClick={() => handleDelete(p.id)}
-                          className="w-8 h-8 rounded-full bg-white border border-red-200 text-red-600 flex items-center justify-center hover:bg-red-50"
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        {confirmDeleteId === p.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(p.id)}
+                              className="px-2.5 py-1 rounded-full bg-red-600 text-white text-[11px] font-semibold"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-full bg-white border border-[#C9A86A]/25 text-[11px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(p.id)}
+                            aria-label={`Delete ${p.title_en}`}
+                            className="w-8 h-8 rounded-full bg-white border border-red-200 text-red-600 flex items-center justify-center hover:bg-red-50"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -598,16 +714,30 @@ export default function AdminDashboard({
             </div>
             <div className="divide-y divide-[#C9A86A]/10">
               {orders.map((o) => (
-                <div key={o.id} className="p-4 flex items-center justify-between">
+                <div key={o.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold">{o.customer_email}</div>
                     <div className="text-xs text-[#8B7355]">
-                      {o.shipping_country} • {o.currency} • {new Date(o.created_at).toLocaleDateString()} • {o.status}
+                      #{o.id.slice(0, 10)} • {o.shipping_country} • {o.currency} • {new Date(o.created_at).toLocaleDateString()}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-sm font-bold">{o.total_thb?.toLocaleString()} THB</div>
-                    <div className="text-[11px] text-emerald-700">Donation {o.donation_thb} THB</div>
+                  <div className="flex items-center gap-4">
+                    <select
+                      aria-label={`Order status for ${o.id}`}
+                      value={o.status}
+                      disabled={updatingOrderId === o.id}
+                      onChange={(e) => void handleOrderStatusChange(o.id, e.target.value as OrderRecord['status'])}
+                      className="border border-[#C9A86A]/30 rounded-full px-3 py-1.5 text-xs font-semibold bg-[#FFFBF0] text-[#0F3D2E] focus:outline-none"
+                    >
+                      <option value="pending">Pending</option>
+                      <option value="paid">Paid</option>
+                      <option value="fulfilled">Fulfilled</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select>
+                    <div className="text-right tabular-nums">
+                      <div className="text-sm font-bold">{o.total_thb?.toLocaleString()} THB</div>
+                      <div className="text-[11px] text-emerald-700">Donation {o.donation_thb} THB</div>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -622,19 +752,19 @@ export default function AdminDashboard({
           <div className="mt-6 grid lg:grid-cols-3 gap-4">
             <div className="bg-white rounded-[20px] border border-[#C9A86A]/15 p-5">
               <div className="text-xs font-bold tracking-widest text-[#8B7355]">TOTAL DONATED</div>
-              <div className="font-display text-2xl font-semibold mt-2">
+              <div className="font-display text-2xl font-semibold mt-2 tabular-nums">
                 {impact?.totalDonated?.toLocaleString() || 0} THB
               </div>
               <div className="text-xs text-[#8B7355] mt-1">3% of all sales</div>
             </div>
             <div className="bg-white rounded-[20px] border border-[#C9A86A]/15 p-5">
               <div className="text-xs font-bold tracking-widest text-[#8B7355]">LEOPARDS PROTECTED</div>
-              <div className="font-display text-2xl font-semibold mt-2">{impact?.leopardsProtected || 0}</div>
+              <div className="font-display text-2xl font-semibold mt-2 tabular-nums">{impact?.leopardsProtected || 0}</div>
               <div className="text-xs text-[#8B7355] mt-1">Across 3 reserves</div>
             </div>
             <div className="bg-white rounded-[20px] border border-[#C9A86A]/15 p-5">
               <div className="text-xs font-bold tracking-widest text-[#8B7355]">ORDERS</div>
-              <div className="font-display text-2xl font-semibold mt-2">{impact?.totalOrders || 0}</div>
+              <div className="font-display text-2xl font-semibold mt-2 tabular-nums">{impact?.totalOrders || 0}</div>
               <div className="text-xs text-[#8B7355] mt-1">Recorded in Firestore</div>
             </div>
           </div>
