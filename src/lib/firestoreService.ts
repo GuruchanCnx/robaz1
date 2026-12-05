@@ -15,6 +15,9 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { CURATED_LEOPARD_PRODUCTS } from './curatedCatalog';
+import { isSupportedLang, type Lang } from './i18n';
+import { getCategoryStudioImage, resolveProductImage } from './productAssets';
 import { sanitizeHtml } from './sanitizeHtml';
 
 export interface ProductRecord {
@@ -190,147 +193,7 @@ export const DEFAULT_CATEGORIES: CategoryRecord[] = [
   { id: 'c8', slug: 'vintage', label_en: 'Vintage Archive', sort_order: 7 },
 ];
 
-export const DEFAULT_PRODUCTS: Omit<ProductRecord, 'created_at'>[] = [
-  {
-    id: 'p1',
-    title_en: 'The Jaipur Leopard Silk Coat',
-    title_th: 'เสื้อโค้ทผ้าไหมลายเสือดาวชัยปุระ',
-    title_fr: 'Manteau en Soie Léopard de Jaipur',
-    description_en: 'Hand-block printed mulberry silk trench coat crafted with botanical dyes by our Jaipur & Bangkok master tailors.',
-    description_th: 'เสื้อโค้ทผ้าไหมมัลเบอร์รีพิมพ์ลายด้วยมือ ย้อมสีธรรมชาติโดยช่างตัดเย็บชั้นครู',
-    description_fr: 'Trench en soie de mûrier imprimé au bloc à la main avec des teintures végétales.',
-    price_thb: 8900,
-    category: 'apparel',
-    image: 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80',
-    images: [
-      'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80',
-      'https://images.unsplash.com/photo-1445205170230-053b83016050?w=800&q=80',
-    ],
-    origin: 'Bangkok • Jaipur',
-    stock: 12,
-    badge: 'LIMITED',
-    featured: true,
-  },
-  {
-    id: 'p2',
-    title_en: 'Saint-Germain Rosette Mini Bag',
-    title_th: 'กระเป๋าแซงต์-แฌร์แม็งลายโรเซตต์',
-    title_fr: 'Mini Sac Rosette Saint-Germain',
-    description_en: 'Vegetable-tanned Italian calfskin embossed with signature Rosette Bazaar spots and brushed brass clasp.',
-    description_th: 'หนังลูกวัวอิตาลีฟอกฝาดปั๊มลายจุดอันเป็นเอกลักษณ์พร้อมตัวล็อกทองเหลืองขัดเงา',
-    description_fr: 'Cuir de veau italien tanné végétal embossé du motif léopard signature avec fermoir en laiton.',
-    price_thb: 14500,
-    category: 'bags',
-    image: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=800&q=80'],
-    origin: 'Paris, France',
-    stock: 4,
-    badge: 'ATELIER',
-    featured: true,
-  },
-  {
-    id: 'p3',
-    title_en: 'Chiang Mai Velvet Leopard Loafers',
-    title_th: 'รองเท้าโลฟเฟอร์กำมะหยี่เชียงใหม่',
-    title_fr: 'Mocassins Velours Léopard Chiang Mai',
-    description_en: 'Hand-lasted silk velvet loafers lined in breathable organic cotton with gold-leaf heel detailing.',
-    description_th: 'รองเท้าโลฟเฟอร์ผ้ากำมะหยี่ไหมทอมือ ซับในด้วยผ้าฝ้ายออร์แกนิกและส้นประดับทองคำเปลว',
-    description_fr: 'Mocassins en velours de soie montés à la main, doublés de coton biologique.',
-    price_thb: 6400,
-    category: 'shoes',
-    image: 'https://images.unsplash.com/photo-1543163521-1bf539c55dd2?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1543163521-1bf539c55dd2?w=800&q=80'],
-    origin: 'Chiang Mai, Thailand',
-    stock: 9,
-    badge: 'NEW',
-    featured: true,
-  },
-  {
-    id: 'p4',
-    title_en: 'Maison Rosette Cashmere Throw',
-    title_th: 'ผ้าห่มแคชเมียร์เมซง โรเซตต์',
-    title_fr: 'Plaid Cachemire Maison Rosette',
-    description_en: 'Loom-woven Mongolian cashmere throw featuring warm champagne and espresso rosette jacquard.',
-    description_th: 'ผ้าคลุมแคชเมียร์ทอมือจากมองโกเลีย ลายแจ็คการ์ดแชมเปญและเอสเพรสโซ',
-    description_fr: 'Plaid en cachemire de Mongolie tissé au métier avec motif jacquard champagne et espresso.',
-    price_thb: 11200,
-    category: 'home',
-    image: 'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=800&q=80'],
-    origin: 'Milan, Italy',
-    stock: 7,
-    badge: 'MAISON',
-    featured: true,
-  },
-  {
-    id: 'p5',
-    title_en: 'Petite Rosette Explorer Jacket',
-    title_th: 'แจ็คเก็ตนักสำรวจตัวน้อยลายเสือดาว',
-    title_fr: 'Veste Explorateur Petite Rosette',
-    description_en: 'Organic quilted cotton jacket for young conservationists, complete with embroidered guardian crest.',
-    description_th: 'แจ็คเก็ตผ้าฝ้ายออร์แกนิกบุนวมสำหรับเด็ก พร้อมตราสัญลักษณ์ผู้พิทักษ์เสือดาว',
-    description_fr: 'Veste matelassée en coton biologique pour jeunes explorateurs avec écusson brodé.',
-    price_thb: 3400,
-    category: 'kids',
-    image: 'https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1519238263530-99bdd11df2ea?w=800&q=80'],
-    origin: 'Bangkok, Thailand',
-    stock: 15,
-    badge: 'KIDS',
-    featured: false,
-  },
-  {
-    id: 'p6',
-    title_en: 'Sukhothai Silk Twill Foulard',
-    title_th: 'ผ้าพันคอไหมทวิลสุโขทัย',
-    title_fr: 'Foulard Twill de Soie Sukhothai',
-    description_en: 'Hand-rolled edges 90x90cm heritage silk scarf in emerald & wild rosette print.',
-    description_th: 'ผ้าพันคอไหมแท้ 90x90 ซม. ม้วนริมด้วยมือ ลายโรเซตต์สีเขียวมรกต',
-    description_fr: 'Carré de soie 90x90 cm roulotté main, imprimé rosette émeraude et or.',
-    price_thb: 4200,
-    category: 'accessories',
-    image: 'https://images.unsplash.com/photo-1606760227091-3dd870d97f1d?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1606760227091-3dd870d97f1d?w=800&q=80'],
-    origin: 'Sukhothai, Thailand',
-    stock: 18,
-    badge: 'HERITAGE',
-    featured: false,
-  },
-  {
-    id: 'p7',
-    title_en: '1974 Paris Archive Leopard Cape',
-    title_th: 'ผ้าคลุมไหล่วินเทจปารีส 1974',
-    title_fr: 'Cape Léopard Archive Paris 1974',
-    description_en: 'Authenticated collector archival faux-fur evening cape restored in our Paris atelier.',
-    description_th: 'ผ้าคลุมไหล่สำหรับงานกลางคืนจากคลังวินเทจปารีสปี 1974 ผ่านการบูรณะอย่างประณีต',
-    description_fr: 'Cape du soir d’archive de 1974 restaurée dans notre atelier parisien.',
-    price_thb: 22000,
-    category: 'vintage',
-    image: 'https://images.unsplash.com/photo-1539533018447-63fcce2678e3?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1539533018447-63fcce2678e3?w=800&q=80'],
-    origin: 'Paris Archive',
-    stock: 1,
-    badge: '1 OF 1',
-    featured: true,
-  },
-  {
-    id: 'p8',
-    title_en: 'Wireless Road Silk Slip Dress',
-    title_th: 'เดรสผ้าไหมสลิปไวร์เลสโรด',
-    title_fr: 'Robe Nuisette en Soie Bangkok',
-    description_en: 'Bias-cut Thai silk charmeuse slip dress with hand-painted gold rosette shimmer.',
-    description_th: 'เดรสผ้าไหมไทยตัดเฉียงเข้ารูป พิมพ์ลายจุดเสือดาวประกายทอง',
-    description_fr: 'Robe coupée en biais en charmeuse de soie thaïlandaise aux reflets dorés.',
-    price_thb: 9800,
-    category: 'apparel',
-    image: 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=800&q=80',
-    images: ['https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=800&q=80'],
-    origin: 'Bangkok, Thailand',
-    stock: 6,
-    badge: 'BESTSELLER',
-    featured: false,
-  },
-];
+export const DEFAULT_PRODUCTS: Omit<ProductRecord, 'created_at'>[] = CURATED_LEOPARD_PRODUCTS;
 
 function toIsoDate(val: unknown): string {
   if (val && typeof val === 'object' && 'toDate' in val && typeof (val as Timestamp).toDate === 'function') {
@@ -361,8 +224,11 @@ export async function fetchProductsFromFirestore(): Promise<ProductRecord[]> {
     if (snap.empty) {
       return DEFAULT_PRODUCTS.map((p) => ({ ...p, created_at: new Date().toISOString() }));
     }
-    return snap.docs.map((d) => {
+    const firestoreItems: ProductRecord[] = snap.docs.map((d) => {
       const data = d.data();
+      const cat = String(data.category || 'apparel');
+      const primaryImage = resolveProductImage(String(data.image || ''), cat);
+      const rawImgs = Array.isArray(data.images) ? data.images.map((u) => resolveProductImage(String(u), cat)) : [primaryImage];
       return {
         id: d.id,
         title_en: String(data.title_en || ''),
@@ -372,9 +238,9 @@ export async function fetchProductsFromFirestore(): Promise<ProductRecord[]> {
         description_th: String(data.description_th || data.description_en || ''),
         description_fr: String(data.description_fr || data.description_en || ''),
         price_thb: Number(data.price_thb || 0),
-        category: String(data.category || 'apparel'),
-        image: String(data.image || ''),
-        images: Array.isArray(data.images) ? data.images.map(String) : [String(data.image || '')],
+        category: cat,
+        image: primaryImage,
+        images: rawImgs.length > 0 ? rawImgs : [primaryImage],
         origin: String(data.origin || 'Bangkok, Thailand'),
         stock: Number(data.stock ?? 0),
         badge: data.badge ? String(data.badge) : undefined,
@@ -384,6 +250,15 @@ export async function fetchProductsFromFirestore(): Promise<ProductRecord[]> {
         updatedAt: data.updatedAt,
       };
     });
+
+    // Merge any newly added curated leopard pieces that have not yet been seeded into Firestore
+    const existingIds = new Set(firestoreItems.map((item) => item.id));
+    const missingCurated = DEFAULT_PRODUCTS.filter((p) => !existingIds.has(p.id)).map((p) => ({
+      ...p,
+      created_at: new Date().toISOString(),
+    }));
+
+    return [...firestoreItems, ...missingCurated];
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'products');
   }
@@ -487,14 +362,12 @@ export async function saveProductToFirestore(
   const descEn = sanitizeHtml(String(input.description_en || '')).slice(0, 20000);
   const descTh = sanitizeHtml(String(input.description_th || descEn)).slice(0, 20000);
   const descFr = sanitizeHtml(String(input.description_fr || descEn)).slice(0, 20000);
-  const image = String(
-    input.image || 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80'
-  ).slice(0, 2000);
+  const category = sanitizeCategorySlug(String(input.category || 'apparel'));
+  const image = String(input.image || getCategoryStudioImage(category)).slice(0, 2000);
   const rawImages = Array.isArray(input.images) && input.images.length > 0 ? input.images : [image];
   const images = rawImages.slice(0, 12).map((u) => String(u).slice(0, 2000));
   const priceThb = Math.max(0, Math.min(100000000, Number(input.price_thb) || 0));
   const stock = Math.max(0, Math.min(1000000, Math.floor(Number(input.stock) || 0)));
-  const category = sanitizeCategorySlug(String(input.category || 'apparel'));
   const origin = String(input.origin || 'Bangkok, Thailand').trim().slice(0, 120) || 'Bangkok, Thailand';
   const badge = input.badge ? String(input.badge).slice(0, 50) : null;
   const featured = Boolean(input.featured);
@@ -807,7 +680,7 @@ export async function fetchKidsSafariFromFirestore(): Promise<{
 export interface SubscriberRecord {
   id: string;
   email: string;
-  lang: 'EN' | 'TH' | 'FR';
+  lang: Lang;
   source: string;
   created_at: string;
 }
@@ -816,7 +689,7 @@ const SUBSCRIBER_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function subscribeToNewsletterInFirestore(
   rawEmail: string,
-  lang: 'EN' | 'TH' | 'FR' = 'EN',
+  lang: Lang = 'EN',
   source = 'footer'
 ): Promise<SubscriberRecord> {
   const email = String(rawEmail || '').trim().toLowerCase().slice(0, 254);
@@ -824,7 +697,7 @@ export async function subscribeToNewsletterInFirestore(
     throw new Error('Please enter a valid email address.');
   }
 
-  const safeLang: 'EN' | 'TH' | 'FR' = lang === 'TH' || lang === 'FR' ? lang : 'EN';
+  const safeLang: Lang = isSupportedLang(lang) ? lang : 'EN';
   const safeSource = String(source || 'footer').trim().slice(0, 40) || 'footer';
   const subscriberId = sanitizeId(
     `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,

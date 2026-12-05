@@ -33,7 +33,15 @@ export async function generateReceiptPDF(order: ReceiptOrder, lang: Lang = 'EN')
       ? (order.currency as CurrencyCode)
       : 'THB';
 
-  const receiptLabel = lang === 'FR' ? 'REÇU OFFICIEL' : lang === 'TH' ? 'RECEIPT / ใบเสร็จรับเงิน' : 'RECEIPT';
+  const receiptLabels: Partial<Record<Lang, string>> = {
+    FR: 'REÇU OFFICIEL',
+    ES: 'RECIBO OFICIAL',
+    DE: 'OFFIZIELLER BELEG',
+    IT: 'RICEVUTA UFFICIALE',
+    PT: 'RECIBO OFICIAL',
+    TH: 'OFFICIAL RECEIPT (TH)',
+  };
+  const receiptLabel = receiptLabels[lang] || 'OFFICIAL RECEIPT';
 
   // Header
   doc.setFillColor(emerald);

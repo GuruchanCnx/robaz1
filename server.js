@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import promptpayHandler from './api/promptpay.js';
+import shopifyHandler from './api/shopify.js';
 import trackingHandler from './api/tracking.js';
 import uploadHandler from './api/upload.js';
 
@@ -30,7 +31,7 @@ async function startServer() {
     res.status(200).json({ status: 'ok' });
   });
 
-  // Mount remaining utility API handlers (PromptPay, tracking & local upload)
+  // Mount remaining utility API handlers (PromptPay, Shopify, tracking & local upload)
   const mount = (route, handler) => {
     app.all(route, async (req, res, next) => {
       try {
@@ -42,6 +43,7 @@ async function startServer() {
   };
 
   mount('/api/promptpay', promptpayHandler);
+  mount('/api/shopify', shopifyHandler);
   mount('/api/tracking', trackingHandler);
   mount('/api/upload', uploadHandler);
 

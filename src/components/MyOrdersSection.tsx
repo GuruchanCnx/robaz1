@@ -164,13 +164,20 @@ export default function MyOrdersSection({
     try {
       const nextTracking = await fetchTrackingStatuses(orders);
       setTrackingMap(nextTracking);
-      toast(
-        lang === 'TH'
-          ? 'อัปเดตสถานะการจัดส่งล่าสุดแล้ว'
-          : lang === 'FR'
-            ? 'Statut de livraison actualisé'
-            : 'Shipping status refreshed'
-      );
+      const refreshMsg: Partial<Record<Lang, string>> = {
+        TH: 'อัปเดตสถานะการจัดส่งล่าสุดแล้ว',
+        FR: 'Statut de livraison actualisé',
+        JA: '配送状況を更新しました',
+        ZH: '物流状态已更新',
+        KO: '배송 상태가 업데이트되었습니다',
+        ES: 'Estado del envío actualizado',
+        DE: 'Sendungsstatus aktualisiert',
+        IT: 'Stato spedizione aggiornato',
+        PT: 'Status de envio atualizado',
+        AR: 'تم تحديث حالة الشحن',
+        HI: 'शिपिंग स्थिति ताज़ा की गई',
+      };
+      toast(refreshMsg[lang] || 'Shipping status refreshed');
     } catch {
       toast('Could not refresh tracking status right now');
     } finally {
@@ -206,7 +213,38 @@ export default function MyOrdersSection({
     });
   }, [orders, trackingMap, statusFilter, searchQuery]);
 
-  const copy = {
+  interface OrdersCopy {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    signInTitle: string;
+    signInDesc: string;
+    signInBtn: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    browse: string;
+    downloadPdf: string;
+    donation: string;
+    total: string;
+    refresh: string;
+    shippingProgress: string;
+    etaLabel: string;
+    searchPlaceholder: string;
+    filterLabel: string;
+    allStatuses: string;
+    showingCount: (shown: number, total: number) => string;
+    noMatchTitle: string;
+    noMatchDesc: string;
+    resetFilters: string;
+    stageLabels: {
+      Processing: string;
+      'In Transit': string;
+      Delivered: string;
+      Cancelled: string;
+    };
+  }
+
+  const ordersCopyMap: Partial<Record<Lang, OrdersCopy>> & { EN: OrdersCopy } = {
     EN: {
       eyebrow: 'PRIVATE CLIENT LEDGER',
       title: 'My Orders & Receipts',
@@ -297,7 +335,279 @@ export default function MyOrdersSection({
         Cancelled: 'Annulé',
       },
     },
-  }[lang];
+    JA: {
+      eyebrow: 'プライベート注文履歴',
+      title: '注文履歴と領収書',
+      subtitle: 'リアルタイム配送状況・ヒョウ保護寄付金の確認および公式PDF領収書のダウンロード。',
+      signInTitle: 'サインインして注文を表示',
+      signInDesc: 'Googleサインインで注文履歴と配送状況を安全にご確認いただけます。',
+      signInBtn: 'Googleでサインイン',
+      emptyTitle: '注文はまだありません',
+      emptyDesc: 'お会計完了後、注文詳細と3%の保護基金証明書がここに表示されます。',
+      browse: 'マーケットプレイスを見る',
+      downloadPdf: 'PDFダウンロード',
+      donation: 'ヒョウ保護基金 (3%)',
+      total: '合計支払額',
+      refresh: '配送状況を更新',
+      shippingProgress: 'リアルタイム配送状況',
+      etaLabel: '到着予定',
+      searchPlaceholder: '注文ID・商品名・国・追跡番号で検索…',
+      filterLabel: 'ステータス',
+      allStatuses: 'すべて',
+      showingCount: (shown: number, total: number) => `${total}件中 ${shown}件を表示`,
+      noMatchTitle: '一致する注文がありません',
+      noMatchDesc: 'フィルターまたは検索キーワードを変更してください。',
+      resetFilters: 'リセット',
+      stageLabels: {
+        Processing: '準備中',
+        'In Transit': '輸送中',
+        Delivered: '配達完了',
+        Cancelled: 'キャンセル',
+      },
+    },
+    ZH: {
+      eyebrow: '私人订单记录',
+      title: '我的订单与收据',
+      subtitle: '实时追踪国际物流进度、生态保护捐赠明细，并下载官方 PDF 收据。',
+      signInTitle: '登录查看您的订单',
+      signInDesc: '使用 Google 账号安全访问您的 Rosette Bazaar 订单历史和实时追踪信息。',
+      signInBtn: '使用 Google 登录',
+      emptyTitle: '暂无订单',
+      emptyDesc: '完成结账后，您的订单详情与 3% 野生豹保护基金收据将显示在此处。',
+      browse: '探索单品',
+      downloadPdf: '下载 PDF',
+      donation: '野生豹保护基金 (3%)',
+      total: '实付总额',
+      refresh: '刷新物流',
+      shippingProgress: '实时物流进度',
+      etaLabel: '预计送达',
+      searchPlaceholder: '搜索订单号、商品、国家或运单号…',
+      filterLabel: '状态',
+      allStatuses: '全部状态',
+      showingCount: (shown: number, total: number) => `显示 ${shown} / ${total} 笔订单`,
+      noMatchTitle: '未找到匹配的订单',
+      noMatchDesc: '请调整状态筛选或清空搜索关键词。',
+      resetFilters: '重置筛选',
+      stageLabels: {
+        Processing: '备货中',
+        'In Transit': '运输中',
+        Delivered: '已送达',
+        Cancelled: '已取消',
+      },
+    },
+    KO: {
+      eyebrow: '프라이빗 주문 내역',
+      title: '주문 내역 및 영수증',
+      subtitle: '실시간 배송 추적, 표범 보호 기부금 확인 및 공식 PDF 영수증 다운로드.',
+      signInTitle: '로그인하여 주문 확인',
+      signInDesc: 'Google 로그인으로 주문 내역과 실시간 배송 추적을 안전하게 확인하세요.',
+      signInBtn: 'Google로 로그인',
+      emptyTitle: '주문 내역이 없습니다',
+      emptyDesc: '결제를 완료하면 주문 내역과 3% 기금 영수증이 표시됩니다.',
+      browse: '마켓플레이스 둘러보기',
+      downloadPdf: 'PDF 다운로드',
+      donation: '표범 보호 기금 (3%)',
+      total: '총 결제 금액',
+      refresh: '배송 추적 새로고침',
+      shippingProgress: '실시간 배송 진행',
+      etaLabel: '예상 도착일',
+      searchPlaceholder: '주문 번호, 상품명, 국가 또는 송장 번호 검색…',
+      filterLabel: '상태',
+      allStatuses: '전체 상태',
+      showingCount: (shown: number, total: number) => `${total}건 중 ${shown}건 표시`,
+      noMatchTitle: '일치하는 주문이 없습니다',
+      noMatchDesc: '필터 조건이나 검색어를 변경해 보세요.',
+      resetFilters: '필터 초기화',
+      stageLabels: {
+        Processing: '준비 중',
+        'In Transit': '배송 중',
+        Delivered: '배송 완료',
+        Cancelled: '취소됨',
+      },
+    },
+    ES: {
+      eyebrow: 'HISTORIAL PRIVADO',
+      title: 'Mis Pedidos y Recibos',
+      subtitle: 'Sigue el envío en tiempo real, tus donaciones de conservación y descarga recibos PDF.',
+      signInTitle: 'Inicia sesión para ver tus pedidos',
+      signInDesc: 'Inicia sesión con Google para consultar tus pedidos y rastrear envíos.',
+      signInBtn: 'Iniciar sesión con Google',
+      emptyTitle: 'Sin pedidos aún',
+      emptyDesc: 'Tras completar tu compra, verás tu pedido y certificado del 3% aquí.',
+      browse: 'Explorar Catálogo',
+      downloadPdf: 'Descargar PDF',
+      donation: 'Fondo Leopardo (3%)',
+      total: 'Total Pagado',
+      refresh: 'Actualizar seguimiento',
+      shippingProgress: 'Progreso del envío',
+      etaLabel: 'Llegada estimada',
+      searchPlaceholder: 'Buscar pedido, artículo, país o seguimiento…',
+      filterLabel: 'Estado',
+      allStatuses: 'Todos los estados',
+      showingCount: (shown: number, total: number) => `Mostrando ${shown} de ${total} pedidos`,
+      noMatchTitle: 'Ningún pedido coincide',
+      noMatchDesc: 'Prueba otro estado o limpia tu búsqueda.',
+      resetFilters: 'Restablecer',
+      stageLabels: {
+        Processing: 'En preparación',
+        'In Transit': 'En tránsito',
+        Delivered: 'Entregado',
+        Cancelled: 'Cancelado',
+      },
+    },
+    DE: {
+      eyebrow: 'PRIVATES KUNDENBUCH',
+      title: 'Meine Bestellungen & Belege',
+      subtitle: 'Verfolgen Sie den Versand in Echtzeit, Naturschutz-Spenden und laden Sie PDF-Belege herunter.',
+      signInTitle: 'Anmelden für Bestellübersicht',
+      signInDesc: 'Melden Sie sich mit Google an, um Ihre Bestellungen und Sendungsverfolgung zu sehen.',
+      signInBtn: 'Mit Google anmelden',
+      emptyTitle: 'Noch keine Bestellungen',
+      emptyDesc: 'Nach dem Kauf erscheinen Ihre Bestellung und Ihr 3%-Spendenbeleg hier.',
+      browse: 'Atelier entdecken',
+      downloadPdf: 'PDF laden',
+      donation: 'Leoparden-Fonds (3%)',
+      total: 'Gesamtbetrag',
+      refresh: 'Tracking aktualisieren',
+      shippingProgress: 'Live-Versandstatus',
+      etaLabel: 'Voraussichtliche Ankunft',
+      searchPlaceholder: 'Bestellung, Produkt, Land oder Tracking suchen…',
+      filterLabel: 'Status',
+      allStatuses: 'Alle Status',
+      showingCount: (shown: number, total: number) => `${shown} von ${total} Bestellungen`,
+      noMatchTitle: 'Keine passenden Bestellungen',
+      noMatchDesc: 'Passen Sie Statusfilter oder Suchbegriff an.',
+      resetFilters: 'Zurücksetzen',
+      stageLabels: {
+        Processing: 'In Bearbeitung',
+        'In Transit': 'Unterwegs',
+        Delivered: 'Geliefert',
+        Cancelled: 'Storniert',
+      },
+    },
+    IT: {
+      eyebrow: 'REGISTRO ORDINI PRIVATO',
+      title: 'I Miei Ordini & Ricevute',
+      subtitle: 'Monitora la spedizione in tempo reale, le donazioni e scarica le ricevute PDF.',
+      signInTitle: 'Accedi per vedere gli ordini',
+      signInDesc: 'Accedi con Google per consultare in sicurezza lo storico ordini.',
+      signInBtn: 'Accedi con Google',
+      emptyTitle: 'Nessun ordine',
+      emptyDesc: 'Dopo il pagamento, i tuoi ordini e la ricevuta del 3% appariranno qui.',
+      browse: 'Esplora Boutique',
+      downloadPdf: 'Scarica PDF',
+      donation: 'Fondo Leopardo (3%)',
+      total: 'Totale Pagato',
+      refresh: 'Aggiorna Tracking',
+      shippingProgress: 'Stato Spedizione Live',
+      etaLabel: 'Arrivo Stimato',
+      searchPlaceholder: 'Cerca ID ordine, articolo, paese o tracking…',
+      filterLabel: 'Stato',
+      allStatuses: 'Tutti gli stati',
+      showingCount: (shown: number, total: number) => `${shown} di ${total} ordini`,
+      noMatchTitle: 'Nessun ordine trovato',
+      noMatchDesc: 'Prova a cambiare il filtro di stato o la ricerca.',
+      resetFilters: 'Reimposta',
+      stageLabels: {
+        Processing: 'In elaborazione',
+        'In Transit': 'In transito',
+        Delivered: 'Consegnato',
+        Cancelled: 'Annullato',
+      },
+    },
+    PT: {
+      eyebrow: 'REGISTRO DE PEDIDOS',
+      title: 'Meus Pedidos e Recibos',
+      subtitle: 'Acompanhe o envio em tempo real, doações de conservação e baixe recibos em PDF.',
+      signInTitle: 'Entre para ver seus pedidos',
+      signInDesc: 'Faça login com o Google para acessar seu histórico e rastreamento.',
+      signInBtn: 'Entrar com Google',
+      emptyTitle: 'Nenhum pedido ainda',
+      emptyDesc: 'Após o pagamento, seu pedido e comprovante de 3% aparecerão aqui.',
+      browse: 'Explorar Bazar',
+      downloadPdf: 'Baixar PDF',
+      donation: 'Fundo Leopardo (3%)',
+      total: 'Total Pago',
+      refresh: 'Atualizar Rastreio',
+      shippingProgress: 'Progresso do Envio',
+      etaLabel: 'Previsão de Entrega',
+      searchPlaceholder: 'Buscar pedido, produto, país ou rastreio…',
+      filterLabel: 'Status',
+      allStatuses: 'Todos os status',
+      showingCount: (shown: number, total: number) => `Exibindo ${shown} de ${total} pedidos`,
+      noMatchTitle: 'Nenhum pedido encontrado',
+      noMatchDesc: 'Ajuste o filtro ou limpe a busca.',
+      resetFilters: 'Redefinir',
+      stageLabels: {
+        Processing: 'Em preparação',
+        'In Transit': 'Em trânsito',
+        Delivered: 'Entregue',
+        Cancelled: 'Cancelado',
+      },
+    },
+    AR: {
+      eyebrow: 'سجل الطلبات الخاص',
+      title: 'طلباتي والإيصالات',
+      subtitle: 'تابع حالة الشحن مباشرة وتبرعات الحفاظ على البيئة وحمّل إيصالات PDF الرسمية.',
+      signInTitle: 'سجّل الدخول لعرض طلباتك',
+      signInDesc: 'استخدم تسجيل دخول Google للوصول الآمن إلى سجل طلباتك وتتبع الشحنات.',
+      signInBtn: 'تسجيل الدخول عبر Google',
+      emptyTitle: 'لا توجد طلبات بعد',
+      emptyDesc: 'بعد إتمام الدفع، ستظهر تفاصيل طلبك وإيصال التبرع بنسبة 3% هنا.',
+      browse: 'استكشف المتجر',
+      downloadPdf: 'تنزيل PDF',
+      donation: 'صندوق النمر (3%)',
+      total: 'الإجمالي المدفوع',
+      refresh: 'تحديث التتبع',
+      shippingProgress: 'حالة الشحن المباشرة',
+      etaLabel: 'الوصول المتوقع',
+      searchPlaceholder: 'ابحث برقم الطلب، المنتج، البلد أو التتبع…',
+      filterLabel: 'الحالة',
+      allStatuses: 'كل الحالات',
+      showingCount: (shown: number, total: number) => `عرض ${shown} من ${total} طلب`,
+      noMatchTitle: 'لا توجد طلبات مطابقة',
+      noMatchDesc: 'جرّب تغيير مرشح الحالة أو مسح البحث.',
+      resetFilters: 'إعادة تعيين',
+      stageLabels: {
+        Processing: 'قيد التجهيز',
+        'In Transit': 'في الطريق',
+        Delivered: 'تم التوصيل',
+        Cancelled: 'ملغي',
+      },
+    },
+    HI: {
+      eyebrow: 'निजी ऑर्डर लेज़र',
+      title: 'मेरे ऑर्डर और रसीदें',
+      subtitle: 'लाइव शिपिंग स्थिति, संरक्षण दान ट्रैक करें और आधिकारिक PDF रसीद डाउनलोड करें।',
+      signInTitle: 'अपने ऑर्डर देखने के लिए साइन इन करें',
+      signInDesc: 'अपना ऑर्डर इतिहास और लाइव ट्रैकिंग सुरक्षित रूप से देखने के लिए Google से साइन इन करें।',
+      signInBtn: 'Google से साइन इन करें',
+      emptyTitle: 'अभी कोई ऑर्डर नहीं',
+      emptyDesc: 'चेकआउट पूरा करने पर आपका ऑर्डर विवरण और 3% संरक्षण रसीद यहाँ दिखेगी।',
+      browse: 'बाज़ार देखें',
+      downloadPdf: 'PDF डाउनलोड करें',
+      donation: 'तेंदुआ कोष (3%)',
+      total: 'कुल भुगतान',
+      refresh: 'ट्रैकिंग रीफ़्रेश करें',
+      shippingProgress: 'लाइव शिपमेंट प्रगति',
+      etaLabel: 'अनुमानित डिलीवरी',
+      searchPlaceholder: 'ऑर्डर ID, उत्पाद, देश या ट्रैकिंग # खोजें…',
+      filterLabel: 'स्थिति',
+      allStatuses: 'सभी स्थितियाँ',
+      showingCount: (shown: number, total: number) => `${total} में से ${shown} ऑर्डर दिखाए जा रहे हैं`,
+      noMatchTitle: 'फ़िल्टर से कोई ऑर्डर मेल नहीं खाता',
+      noMatchDesc: 'स्थिति फ़िल्टर बदलें या खोज साफ़ करें।',
+      resetFilters: 'फ़िल्टर रीसेट करें',
+      stageLabels: {
+        Processing: 'प्रोसेस हो रहा है',
+        'In Transit': 'मार्ग में है',
+        Delivered: 'डिलीवर हो गया',
+        Cancelled: 'रद्द',
+      },
+    },
+  };
+
+  const copy = ordersCopyMap[lang] || ordersCopyMap.EN;
 
   const statusBadge = (status: OrderRecord['status']) => {
     switch (status) {

@@ -317,7 +317,7 @@
         },
         "lang": {
           "type": "string",
-          "enum": ["EN", "TH", "FR"],
+          "enum": ["EN", "TH", "FR", "JA", "ZH", "KO", "ES", "DE", "IT", "PT", "AR", "HI"],
           "maxLength": 5
         },
         "source": {

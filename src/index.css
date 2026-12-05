@@ -13,30 +13,89 @@
   --cream: #FFF8E8;
   --champagne: #F5E6C8;
   --leopard: #8B5A2B;
+  --ios-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
 .font-display { font-family: 'Cormorant Garamond', serif; }
 .font-serif-display { font-family: 'Instrument Serif', serif; }
 
-.glass {
-  background: rgba(255, 251, 240, 0.72);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(201, 168, 106, 0.18);
+/* Classic Glass + iOS 27 Liquid Glass Architecture */
+.glass,
+.liquid-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 253, 247, 0.78) 0%,
+    rgba(255, 248, 232, 0.62) 100%
+  );
+  backdrop-filter: blur(28px) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(28px) saturate(190%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    0 12px 38px rgba(15, 61, 46, 0.1),
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 -1px 0 rgba(201, 168, 106, 0.16) inset;
 }
-.glass-dark {
-  background: rgba(15, 61, 46, 0.78);
-  backdrop-filter: blur(24px) saturate(140%);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  border: 1px solid rgba(201, 168, 106, 0.15);
+
+.glass-dark,
+.liquid-glass-dark {
+  background: linear-gradient(
+    145deg,
+    rgba(15, 61, 46, 0.84) 0%,
+    rgba(20, 61, 47, 0.74) 100%
+  );
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid rgba(232, 201, 154, 0.24);
+  box-shadow:
+    0 16px 40px rgba(10, 38, 28, 0.28),
+    0 1px 0 rgba(255, 255, 255, 0.18) inset;
 }
+
 .glass-card {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(201, 168, 106, 0.12);
-  box-shadow: 0 8px 32px rgba(15, 61, 46, 0.08), 0 1px 0 rgba(255,255,255,0.6) inset;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(255, 251, 240, 0.78) 100%
+  );
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(201, 168, 106, 0.2);
+  box-shadow:
+    0 12px 34px rgba(15, 61, 46, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.8) inset;
 }
+
+.liquid-dock {
+  background: linear-gradient(
+    165deg,
+    rgba(255, 253, 247, 0.84) 0%,
+    rgba(255, 246, 226, 0.76) 100%
+  );
+  backdrop-filter: blur(34px) saturate(210%) contrast(1.02);
+  -webkit-backdrop-filter: blur(34px) saturate(210%) contrast(1.02);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 18px 48px rgba(15, 61, 46, 0.18),
+    0 2px 10px rgba(201, 168, 106, 0.16),
+    0 1.5px 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+.liquid-pill {
+  transition:
+    transform 240ms var(--ios-spring),
+    background-color 200ms ease,
+    box-shadow 220ms ease;
+}
+
+.liquid-pill:active {
+  transform: scale(0.95);
+}
+
+.pb-safe-dock {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
 .leopard-gradient {
   background: linear-gradient(135deg, #0F3D2E 0%, #1A5C45 50%, #0F3D2E 100%);
 }
@@ -49,3 +108,12 @@
 
 /* Focus styles for a11y */
 *:focus-visible { outline: 2px solid #C9A86A; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .liquid-pill {
+    transition: none;
+  }
+  .liquid-pill:active {
+    transform: none;
+  }
+}

@@ -152,7 +152,7 @@ service cloud.firestore {
         && data.email.size() <= 254
         && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
         && data.lang is string
-        && data.lang in ['EN', 'TH', 'FR']
+        && data.lang in ['EN', 'TH', 'FR', 'JA', 'ZH', 'KO', 'ES', 'DE', 'IT', 'PT', 'AR', 'HI']
         && data.lang.size() <= 5
         && data.source is string
         && data.source.size() >= 1

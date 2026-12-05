@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { formatPrice, currencies, type CurrencyCode } from './lib/currencies'
-import { translations, type Lang } from './lib/i18n'
+import {
+  translations,
+  SUPPORTED_LANGUAGES,
+  detectBrowserLanguage,
+  getLanguageMeta,
+  isSupportedLang,
+  type Lang,
+  type CategorySlug,
+} from './lib/i18n'
 import { generateReceiptPDF } from './lib/pdf'
-import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn, Receipt } from 'lucide-react'
+import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn, Receipt, Columns2, LayoutGrid } from 'lucide-react'
 import AdminDashboard from './components/AdminDashboard'
 import WishlistSection from './components/WishlistSection'
 import ConciergeChat from './components/ConciergeChat'
 import MyOrdersSection from './components/MyOrdersSection'
 import LegalInfoSection, { type LegalTab } from './components/LegalInfoSection'
+import OneHandNavBar from './components/OneHandNavBar'
 import SafeRichText from './components/SafeRichText'
 import { stripHtml } from './lib/sanitizeHtml'
-import type { CategorySlug } from './lib/i18n'
+import { FALLBACK_LEOPARD_IMAGE, LEOPARD_STUDIO_IMAGES, resolveProductImage } from './lib/productAssets'
+import { getLocalizedProductCopy } from './lib/productTranslations'
+import { getStorefrontStrings } from './lib/storefrontLocale'
 import { useFirebase } from './components/FirebaseProvider'
 import {
   createOrderWithImpactInFirestore,
@@ -60,7 +71,8 @@ const WISHLIST_ITEMS_KEY = 'rosette_wishlist_items_v1'
 const CONCIERGE_OPEN_KEY = 'rosette_concierge_open_v1'
 const CART_STORAGE_KEY = 'rosette_cart_v1'
 const KIDS_PROGRESS_KEY = 'rosette_kids_progress_v1'
-const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80'
+const LANG_STORAGE_KEY = 'rosette_lang'
+const FALLBACK_IMAGE = FALLBACK_LEOPARD_IMAGE
 
 const CATEGORY_SLUGS: readonly CategorySlug[] = [
   'all',
@@ -129,7 +141,15 @@ const CATEGORY_META: Record<string, { icon: string, color: string }> = {
 
 export default function App() {
   const { user, signIn } = useFirebase()
-  const [lang, setLang] = useState<Lang>('EN')
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY)
+      if (saved && isSupportedLang(saved)) return saved
+    } catch {
+      // Ignore storage read failure
+    }
+    return detectBrowserLanguage()
+  })
   const [currency, setCurrency] = useState<CurrencyCode>('THB')
   const [view, setView] = useState<View>('home')
   const [category, setCategory] = useState('all')
@@ -150,6 +170,9 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [activeImageIdx, setActiveImageIdx] = useState(0)
+  const [duoMode, setDuoMode] = useState(false)
+  const [duoProduct, setDuoProduct] = useState<Product | null>(null)
+  const [duoImageIdx, setDuoImageIdx] = useState(0)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [showCurrency, setShowCurrency] = useState(false)
   const [showLang, setShowLang] = useState(false)
@@ -175,6 +198,7 @@ export default function App() {
   const [kidsTab, setKidsTab] = useState<'quiz' | 'badges' | 'missions'>('quiz')
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'details' | 'payment' | 'success'>('cart')
   const [lastConfirmedOrder, setLastConfirmedOrder] = useState<OrderRecord | null>(null)
+  const [shopifyCheckoutUrl, setShopifyCheckoutUrl] = useState<string | null>(null)
   const [emailOverride, setEmailOverride] = useState<string | null>(null)
   const effectiveCheckoutEmail = emailOverride ?? user?.email ?? ''
   const [country, setCountry] = useState('Thailand')
@@ -210,6 +234,7 @@ export default function App() {
     }
   })
   const t = translations[lang]
+  const ui = getStorefrontStrings(lang)
 
   const marketplaceRef = useRef<HTMLDivElement>(null)
 
@@ -230,6 +255,7 @@ export default function App() {
       setCart([])
       setCheckoutStep('cart')
       setLastConfirmedOrder(null)
+      setShopifyCheckoutUrl(null)
     }
     setCartOpen(false)
   }
@@ -281,6 +307,18 @@ export default function App() {
     }
   }, [])
 
+  // Persist language selection and apply document lang + RTL direction
+  useEffect(() => {
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang)
+    } catch {
+      // Ignore storage write failure
+    }
+    const meta = getLanguageMeta(lang)
+    document.documentElement.lang = lang.toLowerCase()
+    document.documentElement.dir = meta.dir
+  }, [lang])
+
   // Sync Shopify storefront currency: when currency changes, re-render prices everywhere
   useEffect(() => {
     // Persist selection for checkout reconciliation
@@ -320,10 +358,22 @@ export default function App() {
     }
   }, [conciergeOpen])
 
+  const titleFor = (p: Product) => getLocalizedProductCopy(p, lang).title
+  const descFor = (p: Product) => getLocalizedProductCopy(p, lang).description
+
   const filtered = products.filter(p => {
     const matchCat = category === 'all' || p.category === category
-    const q = search.toLowerCase()
-    const matchSearch = !q || p.title_en.toLowerCase().includes(q) || p.title_th.includes(q) || p.description_en.toLowerCase().includes(q)
+    const q = search.trim().toLowerCase()
+    if (!q) return matchCat
+    const localized = getLocalizedProductCopy(p, lang)
+    const matchSearch =
+      localized.title.toLowerCase().includes(q) ||
+      localized.description.toLowerCase().includes(q) ||
+      p.title_en.toLowerCase().includes(q) ||
+      p.title_th.toLowerCase().includes(q) ||
+      p.title_fr.toLowerCase().includes(q) ||
+      p.origin.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q)
     return matchCat && matchSearch
   })
 
@@ -334,7 +384,7 @@ export default function App() {
     }
     const existing = cart.find(i => i.id === p.id)
     if (existing && existing.quantity >= p.stock) {
-      toast(lang === 'TH' ? `สินค้ามีจำกัด ${p.stock} ชิ้นในคลัง` : lang === 'FR' ? `Stock limité à ${p.stock} pièce(s)` : `Maximum available stock reached (${p.stock})`)
+      toast(ui.stockLimit(p.stock))
       setCartOpen(true)
       return
     }
@@ -347,7 +397,7 @@ export default function App() {
       setCheckoutStep('cart')
     }
     setCartOpen(true)
-    toast(lang === 'TH' ? `เพิ่ม ${p.title_th} ลงกระเป๋าแล้ว` : lang === 'FR' ? `${p.title_fr} ajouté au panier` : `Added ${p.title_en} to bag`)
+    toast(ui.addedToBag(titleFor(p)))
   }
 
   const updateQty = (id: string, delta: number) => {
@@ -355,7 +405,7 @@ export default function App() {
     if (!current) return
     const maxStock = current.stock > 0 ? current.stock : 99
     if (delta > 0 && current.quantity >= maxStock) {
-      toast(lang === 'TH' ? `สินค้ามีจำกัด ${maxStock} ชิ้นในคลัง` : lang === 'FR' ? `Stock limité à ${maxStock} pièce(s)` : `Maximum available stock reached (${maxStock})`)
+      toast(ui.stockLimit(maxStock))
       return
     }
     setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: Math.min(maxStock, Math.max(1, i.quantity + delta)) } : i))
@@ -366,13 +416,11 @@ export default function App() {
   const donationTHB = Math.round(subtotalTHB * 0.03)
   const cartCount = cart.reduce((s, i) => s + i.quantity, 0)
 
-  const titleFor = (p: Product) => lang === 'TH' ? p.title_th : lang === 'FR' ? p.title_fr : p.title_en
-  const descFor = (p: Product) => lang === 'TH' ? p.description_th : lang === 'FR' ? p.description_fr : p.description_en
-
   const isInWishlist = (productId: string) => wishlistIds.includes(productId)
 
   const toggleWishlist = (product: Product) => {
     const currentlySaved = wishlistIds.includes(product.id)
+    const itemTitle = titleFor(product)
     if (currentlySaved) {
       setWishlistIds(prev => prev.filter(id => id !== product.id))
       setWishlistSnapshots(prev => {
@@ -380,23 +428,11 @@ export default function App() {
         delete next[product.id]
         return next
       })
-      toast(
-        lang === 'TH'
-          ? `นำ ${product.title_th} ออกจากรายการโปรดแล้ว`
-          : lang === 'FR'
-            ? `${product.title_fr} retiré des favoris`
-            : `Removed ${product.title_en} from wishlist`
-      )
+      toast(`${itemTitle} — ${ui.saveToWishlist}`)
     } else {
       setWishlistIds(prev => (prev.includes(product.id) ? prev : [...prev, product.id]))
       setWishlistSnapshots(prev => ({ ...prev, [product.id]: product }))
-      toast(
-        lang === 'TH'
-          ? `บันทึก ${product.title_th} ในรายการโปรดแล้ว`
-          : lang === 'FR'
-            ? `${product.title_fr} ajouté aux favoris`
-            : `Saved ${product.title_en} to wishlist`
-      )
+      toast(`${itemTitle} — ${ui.savedToWishlist}`)
     }
   }
 
@@ -427,19 +463,13 @@ export default function App() {
       return next
     })
     setCartOpen(true)
-    toast(
-      lang === 'TH'
-        ? `เพิ่ม ${available.length} รายการลงกระเป๋าแล้ว`
-        : lang === 'FR'
-          ? `${available.length} pièces ajoutées au panier`
-          : `Added ${available.length} saved pieces to bag`
-    )
+    toast(ui.addedToBag(`${available.length} ${ui.piecesLabel}`))
   }
 
   const clearWishlist = () => {
     setWishlistIds([])
     setWishlistSnapshots({})
-    toast(lang === 'TH' ? 'ล้างรายการโปรดแล้ว' : lang === 'FR' ? 'Liste d’envies vidée' : 'Wishlist cleared')
+    toast(t.nav.wishlist)
   }
 
   const handleShopifyCheckout = async (paymentMethod: 'shopify' | 'promptpay' = 'shopify') => {
@@ -465,6 +495,37 @@ export default function App() {
     const effectiveEmail = (emailOverride ?? activeUser.email ?? '').trim()
     if (!effectiveEmail) { toast('Please enter email'); return }
     try {
+      let nextCheckoutUrl: string | null = null
+      if (paymentMethod === 'shopify') {
+        try {
+          const idToken = await activeUser.getIdToken()
+          const shopifyRes = await fetch('/api/shopify', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              items: cart.map(c => ({ title_en: c.title_en, quantity: c.quantity })),
+              email: effectiveEmail,
+              country,
+            }),
+          })
+          const shopifyData = (await shopifyRes.json().catch(() => ({}))) as {
+            configured?: boolean
+            checkoutUrl?: string
+            error?: string
+          }
+          if (shopifyData.configured && shopifyData.checkoutUrl) {
+            nextCheckoutUrl = shopifyData.checkoutUrl
+          } else if (shopifyData.configured && !shopifyRes.ok && shopifyData.error) {
+            toast(shopifyData.error)
+          }
+        } catch {
+          // Fall back to Firestore confirmation if Shopify proxy is unreachable
+        }
+      }
+
       const order = await createOrderWithImpactInFirestore(activeUser, {
         customer_email: effectiveEmail,
         items: cart.map(c => ({ title_en: c.title_en, quantity: c.quantity, price_thb: c.price_thb, category: c.category })),
@@ -473,12 +534,17 @@ export default function App() {
         shipping_country: country,
         payment_method: paymentMethod,
       })
+      setShopifyCheckoutUrl(nextCheckoutUrl)
       setLastConfirmedOrder(order)
       setCheckoutStep('success')
       setCart([])
       void generateReceiptPDF(order, lang)
       fetchImpactFromFirestore().then(setImpact).catch(() => { })
-      toast(lang === 'TH' ? 'สั่งซื้อสำเร็จ! ใบเสร็จ PDF กำลังดาวน์โหลด' : lang === 'FR' ? 'Commande réussie ! Reçu PDF en téléchargement' : 'Order confirmed! PDF receipt downloading')
+      toast(
+        nextCheckoutUrl
+          ? 'Shopify checkout ready — complete payment via Shopify'
+          : ui.orderConfirmedDesc
+      )
     } catch {
       toast('Checkout failed - please try again')
     }
@@ -512,34 +578,16 @@ export default function App() {
     if (newsletterLoading) return
     const trimmed = newsletterEmail.trim()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      toast(
-        lang === 'TH'
-          ? 'กรุณากรอกอีเมลให้ถูกต้อง'
-          : lang === 'FR'
-            ? 'Veuillez saisir une adresse e-mail valide'
-            : 'Please enter a valid email address'
-      )
+      toast(ui.newsletterInvalid)
       return
     }
     setNewsletterLoading(true)
     try {
       await subscribeToNewsletterInFirestore(trimmed, lang, 'footer')
       setNewsletterEmail('')
-      toast(
-        lang === 'TH'
-          ? 'สมัครรับข่าวสารสำเร็จ! ยินดีต้อนรับสู่ Maison Rosette'
-          : lang === 'FR'
-            ? 'Inscription confirmée ! Bienvenue chez Maison Rosette'
-            : 'Subscribed to Maison Rosette newsletter!'
-      )
+      toast(ui.newsletterSuccess)
     } catch {
-      toast(
-        lang === 'TH'
-          ? 'ไม่สามารถสมัครรับข่าวสารได้ โปรดลองอีกครั้ง'
-          : lang === 'FR'
-            ? 'Échec de l’inscription, veuillez réessayer'
-            : 'Could not subscribe right now — please try again'
-      )
+      toast(ui.newsletterError)
     } finally {
       setNewsletterLoading(false)
     }
@@ -580,19 +628,19 @@ export default function App() {
   const displayFeatured = featuredSelection.length > 0 ? featuredSelection : products.slice(0, 4)
 
   return (
-    <div className="min-h-screen bg-[#FFFBF0] text-[#0F3D2E] selection:bg-[#C9A86A]/30">
+    <div className="min-h-screen bg-[#FFFBF0] text-[#0F3D2E] selection:bg-[#C9A86A]/30 pb-28">
       {/* SEO Meta injected via head */}
       <style>{`@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');`}</style>
 
       {/* Top announcement bar */}
       <div className="leopard-gradient text-[#FFF8E7] text-[11px] tracking-[0.18em] font-medium text-center py-2.5 px-4 flex items-center justify-center gap-3">
         <span className="hidden sm:inline opacity-80">✦</span>
-        <span>{lang === 'TH' ? 'ส่งฟรีทั่วโลกเมื่อซื้อครบ 5,000 บาท • 3% เพื่อการอนุรักษ์เสือดาว' : lang === 'FR' ? 'Livraison gratuite dès 120€ • 3% pour la préservation du léopard' : 'Complimentary global shipping over $140 • 3% to Leopard Preservation Fund'}</span>
+        <span>{ui.announcement}</span>
         <span className="hidden sm:inline opacity-80">✦</span>
       </div>
 
-      {/* Glass Navigation */}
-      <header className="sticky top-0 z-40 glass border-b border-[#C9A86A]/15">
+      {/* iOS 27 Liquid Glass Navigation */}
+      <header className="sticky top-0 z-40 liquid-glass border-b border-[#C9A86A]/20">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-[68px] gap-4">
             {/* Logo */}
@@ -605,7 +653,7 @@ export default function App() {
             </button>
 
             {/* Desktop Nav */}
-            <nav className="hidden lg:flex items-center gap-1 bg-white/60 backdrop-blur-xl rounded-full p-1 border border-[#C9A86A]/15" aria-label="Main">
+            <nav className="hidden lg:flex items-center gap-1 bg-white/65 backdrop-blur-xl rounded-full p-1 border border-white/70 shadow-sm" aria-label="Main">
               {[
                 { id: 'marketplace', label: t.nav.marketplace },
                 { id: 'impact', label: t.nav.impact },
@@ -616,7 +664,7 @@ export default function App() {
                 <button
                   key={item.id}
                   onClick={() => setView(item.id as View)}
-                  className={`px-4 py-2 rounded-full text-[13px] font-medium tracking-wide transition-all whitespace-nowrap ${view === item.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/70 hover:text-[#0F3D2E] hover:bg-white'}`}
+                  className={`liquid-pill px-4 py-2 rounded-full text-[13px] font-medium tracking-wide transition-all whitespace-nowrap ${view === item.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/70 hover:text-[#0F3D2E] hover:bg-white'}`}
                 >
                   {item.label}
                 </button>
@@ -625,33 +673,63 @@ export default function App() {
 
             {/* Actions */}
             <div className="flex items-center gap-1.5 sm:gap-2">
-              {/* Language */}
+              {/* Language Selector (12 Global Languages + Auto-Detect + RTL) */}
               <div className="relative">
-                <button onClick={() => setShowLang(!showLang)} className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-white border border-[#C9A86A]/20 text-xs font-semibold tracking-widest hover:bg-[#FFFBF0] transition" aria-label="Select language" aria-expanded={showLang}>
+                <button onClick={() => setShowLang(!showLang)} className="liquid-pill flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-white/90 border border-[#C9A86A]/25 text-xs font-semibold tracking-widest hover:bg-white transition" aria-label="Select language" aria-expanded={showLang}>
                   <Globe size={14} className="text-[#C9A86A]" /> {lang} <ChevronDown size={12} className={`transition ${showLang ? 'rotate-180' : ''}`} />
                 </button>
                 {showLang && (
-                  <div className="absolute right-0 mt-2 w-44 glass-card rounded-2xl p-2 shadow-xl z-50">
-                    {(['EN', 'TH', 'FR'] as Lang[]).map(l => (
-                      <button key={l} onClick={() => { setLang(l); setShowLang(false) }} className={`w-full text-left px-3 py-2.5 rounded-xl text-sm flex items-center justify-between ${lang === l ? 'bg-[#0F3D2E] text-white' : 'hover:bg-[#FFF8E8]'}`}>
-                        <span>{l === 'EN' ? '🇬🇧 English' : l === 'TH' ? '🇹🇭 ไทย' : '🇫🇷 Français'}</span>{lang === l && <Check size={14} />}
+                  <div className="absolute right-0 mt-2 w-[310px] sm:w-[340px] liquid-glass rounded-2xl p-2.5 shadow-2xl z-50 max-h-[420px] overflow-auto">
+                    <div className="flex items-center justify-between px-2 py-1.5 mb-1 border-b border-[#C9A86A]/15">
+                      <span className="text-[10px] tracking-[0.14em] text-[#8B7355] font-semibold uppercase">12 Languages • Auto-Translate</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const detected = detectBrowserLanguage()
+                          setLang(detected)
+                          setShowLang(false)
+                          toast(`${ui.autoDetect}: ${getLanguageMeta(detected).nativeName}`)
+                        }}
+                        className="text-[10px] font-bold text-[#0F3D2E] bg-[#FFF8E8] border border-[#C9A86A]/35 rounded-full px-2.5 py-1 hover:bg-[#C9A86A]/25 transition"
+                      >
+                        {ui.autoDetect}
                       </button>
-                    ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {SUPPORTED_LANGUAGES.map(l => (
+                        <button
+                          key={l.code}
+                          type="button"
+                          onClick={() => { setLang(l.code); setShowLang(false) }}
+                          className={`text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-1 transition ${
+                            lang === l.code ? 'bg-[#0F3D2E] text-white shadow-sm' : 'hover:bg-white/80 text-[#0F3D2E]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold truncate">{l.nativeName}</div>
+                            <div className={`text-[10px] truncate ${lang === l.code ? 'text-white/75' : 'text-[#8B7355]'}`}>
+                              {l.code} • {l.region}
+                            </div>
+                          </div>
+                          {lang === l.code && <Check size={13} className="text-[#C9A86A] shrink-0" />}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
 
               {/* Currency - Shopify synced */}
               <div className="relative hidden sm:block">
-                <button onClick={() => setShowCurrency(!showCurrency)} className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white border border-[#C9A86A]/20 text-xs font-semibold hover:bg-[#FFFBF0] transition" aria-label="Select currency" aria-expanded={showCurrency}>
+                <button onClick={() => setShowCurrency(!showCurrency)} className="liquid-pill flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/90 border border-[#C9A86A]/25 text-xs font-semibold hover:bg-white transition" aria-label="Select currency" aria-expanded={showCurrency}>
                   {currencies[currency].symbol} {currency} <ChevronDown size={12} className={`transition ${showCurrency ? 'rotate-180' : ''}`} />
                 </button>
                 {showCurrency && (
-                  <div className="absolute right-0 mt-2 w-[280px] glass-card rounded-2xl p-2 shadow-xl z-50 max-h-[360px] overflow-auto">
+                  <div className="absolute right-0 mt-2 w-[280px] liquid-glass rounded-2xl p-2 shadow-xl z-50 max-h-[360px] overflow-auto">
                     <div className="text-[10px] tracking-[0.16em] text-[#8B7355] px-3 py-2 font-semibold">SHOPIFY STOREFRONT CURRENCY • SYNCED TO CHECKOUT</div>
                     <div className="grid grid-cols-2 gap-1">
                       {(Object.keys(currencies) as CurrencyCode[]).map(code => (
-                        <button key={code} onClick={() => { setCurrency(code); setShowCurrency(false); toast(`Currency → ${code} • Checkout will charge in ${code}`) }} className={`text-left px-3 py-2.5 rounded-xl text-xs flex flex-col ${currency === code ? 'bg-[#0F3D2E] text-white' : 'hover:bg-[#FFF8E8] border border-transparent hover:border-[#C9A86A]/20'}`}>
+                        <button key={code} onClick={() => { setCurrency(code); setShowCurrency(false); toast(`Currency → ${code} • Checkout will charge in ${code}`) }} className={`text-left px-3 py-2.5 rounded-xl text-xs flex flex-col ${currency === code ? 'bg-[#0F3D2E] text-white' : 'hover:bg-white/80 border border-transparent hover:border-[#C9A86A]/20'}`}>
                           <span className="font-bold">{currencies[code].symbol} {code}</span>
                           <span className={`text-[10px] ${currency === code ? 'text-white/70' : 'text-[#8B7355]'}`}>{currencies[code].name}</span>
                         </button>
@@ -662,9 +740,9 @@ export default function App() {
               </div>
 
               {/* Search */}
-              <div className="hidden md:flex items-center gap-2 bg-white border border-[#C9A86A]/20 rounded-full px-3 py-2 focus-within:border-[#C9A86A] focus-within:ring-2 focus-within:ring-[#C9A86A]/20 transition">
+              <div className="hidden md:flex items-center gap-2 bg-white/90 border border-[#C9A86A]/25 rounded-full px-3 py-2 focus-within:border-[#C9A86A] focus-within:ring-2 focus-within:ring-[#C9A86A]/20 transition">
                 <Search size={14} className="text-[#8B7355]" />
-                <input value={search} onChange={e => setSearch(e.target.value)} placeholder={lang === 'TH' ? 'ค้นหา...' : lang === 'FR' ? 'Rechercher...' : 'Search atelier...'} className="bg-transparent outline-none text-xs w-28 lg:w-36 placeholder:text-[#8B7355]/60" aria-label="Search products" />
+                <input value={search} onChange={e => setSearch(e.target.value)} placeholder={ui.searchPlaceholder} className="bg-transparent outline-none text-xs w-28 lg:w-36 placeholder:text-[#8B7355]/60" aria-label="Search products" />
               </div>
 
               {/* Admin */}
@@ -747,8 +825,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Sticky Category Bar - Global Top Categories */}
-      <div className="sticky top-[68px] z-30 glass border-b border-[#C9A86A]/10 backdrop-blur-xl">
+      {/* Sticky Category Bar - iOS 27 Liquid Glass */}
+      <div className="sticky top-[68px] z-30 liquid-glass border-b border-[#C9A86A]/15">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2 py-3 overflow-x-auto scrollbar-none" style={{ scrollbarWidth: 'none' }}>
             <span className="hidden sm:flex items-center gap-2 text-[10px] tracking-[0.16em] font-semibold text-[#8B7355] shrink-0 pr-2 border-r border-[#C9A86A]/20 mr-1">
@@ -772,7 +850,7 @@ export default function App() {
                 <button
                   key={slug}
                   onClick={() => { setCategory(slug); setView('marketplace') }}
-                  className={`shrink-0 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium tracking-wide border transition-all ${active ? 'bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-md' : 'bg-white text-[#0F3D2E] border-[#C9A86A]/20 hover:border-[#C9A86A] hover:bg-[#FFFBF0]'}`}
+                  className={`liquid-pill shrink-0 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium tracking-wide border transition-all ${active ? 'bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-md' : 'bg-white/90 text-[#0F3D2E] border-[#C9A86A]/20 hover:border-[#C9A86A] hover:bg-white'}`}
                   aria-pressed={active}
                   aria-label={`Filter by ${label}`}
                 >
@@ -782,7 +860,7 @@ export default function App() {
               )
             })}
             <span className="ml-auto hidden md:flex items-center gap-2 text-[11px] text-[#8B7355] shrink-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> {filtered.length} {lang === 'TH' ? 'ชิ้น' : lang === 'FR' ? 'pièces' : 'pieces'} • {lang === 'TH' ? 'ส่งฟรี' : lang === 'FR' ? 'Livraison offerte' : 'Free shipping'}
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> {filtered.length} {ui.piecesLabel} • {ui.freeShipping}
             </span>
           </div>
         </div>
@@ -834,14 +912,14 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Hero visual - liquid glass card */}
+                {/* Hero visual - iOS 27 Liquid Glass card */}
                 <div className="relative">
-                  <div className="glass rounded-[32px] p-3 shadow-2xl">
+                  <div className="liquid-glass rounded-[32px] p-3 shadow-2xl">
                     <div className="bg-[#FFFBF0] rounded-[24px] overflow-hidden">
                       <div className="relative aspect-[4/3] overflow-hidden">
-                        <img src="https://images.unsplash.com/photo-1558769132-cb1aea458c5e?w=800&q=80" alt="Leopard print luxury" className="w-full h-full object-cover" />
+                        <img src={LEOPARD_STUDIO_IMAGES.apparel} alt="Jaipur Leopard Silk Trench Coat" className="w-full h-full object-cover" />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/40 via-transparent to-transparent" />
-                        <div className="absolute bottom-3 left-3 right-3 glass rounded-2xl p-3 flex items-center justify-between">
+                        <div className="absolute bottom-3 left-3 right-3 liquid-glass rounded-2xl p-3 flex items-center justify-between">
                           <div className="flex items-center gap-3">
                             <img src="/images/logo.png" alt="" className="w-10 h-10 rounded-full object-cover border-2 border-white" />
                             <div>
@@ -856,21 +934,21 @@ export default function App() {
                         <div className="flex items-center gap-2 text-[10px] tracking-[0.14em] text-[#C9A86A] font-semibold">
                           <Star size={12} fill="#C9A86A" /> EDITOR'S PICK • NEW SEASON
                         </div>
-                        <h3 className="font-display text-xl font-medium mt-2">The Jaipur Leopard Coat</h3>
-                        <p className="text-xs text-[#8B7355] mt-1 leading-5">Hand-block printed silk • Natural dyes • Limited 120 pieces</p>
+                        <h3 className="font-display text-xl font-medium mt-2">{products[0] ? titleFor(products[0]) : 'The Jaipur Leopard Coat'}</h3>
+                        <p className="text-xs text-[#8B7355] mt-1 leading-5">Hand-block printed mulberry silk • Natural dyes • 38 curated leopard pieces</p>
                         <div className="flex items-center justify-between mt-4">
                           <span className="font-semibold text-[#0F3D2E]">{formatPrice(8900, currency)}</span>
-                          <button onClick={scrollToMarketplace} className="bg-[#0F3D2E] text-white px-4 py-2 rounded-full text-xs font-semibold hover:bg-[#1A5C45] transition">Shop Now</button>
+                          <button onClick={scrollToMarketplace} className="liquid-pill bg-[#0F3D2E] text-white px-4 py-2 rounded-full text-xs font-semibold hover:bg-[#1A5C45] transition">{t.hero.cta}</button>
                         </div>
                       </div>
                     </div>
                   </div>
                   {/* Floating badges */}
-                  <div className="absolute -top-2 -right-2 bg-white rounded-2xl shadow-xl px-4 py-3 border border-[#C9A86A]/20 hidden sm:flex items-center gap-3">
+                  <div className="absolute -top-2 -right-2 liquid-glass rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
                     <div className="w-8 h-8 rounded-full bg-emerald-50 flex items-center justify-center"><Leaf size={16} className="text-emerald-700" /></div>
                     <div><div className="text-xs font-bold">3% Donated</div><div className="text-[10px] text-[#8B7355]">Every purchase</div></div>
                   </div>
-                  <div className="absolute -bottom-4 -left-4 bg-[#0F3D2E] text-white rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
+                  <div className="absolute -bottom-4 -left-4 liquid-glass-dark text-white rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
                     <QrCode size={18} className="text-[#C9A86A]" />
                     <div><div className="text-xs font-semibold">PromptPay QR</div><div className="text-[10px] text-white/70">Instant Thai payment</div></div>
                   </div>
@@ -884,10 +962,10 @@ export default function App() {
             <div className="flex items-center justify-between mb-6">
               <h2 className="font-display text-2xl font-medium flex items-center gap-3">
                 <span className="w-8 h-8 rounded-full bg-[#0F3D2E] text-[#C9A86A] flex items-center justify-center text-sm">✦</span>
-                {lang === 'TH' ? 'คอลเลกชันเด่น' : lang === 'FR' ? 'Sélection Maison' : 'Maison Selection'}
+                {ui.maisonSelection}
               </h2>
               <button onClick={scrollToMarketplace} className="text-xs font-semibold tracking-[0.14em] text-[#0F3D2E] flex items-center gap-1 hover:gap-2 transition-all">
-                {lang === 'TH' ? 'ดูทั้งหมด' : lang === 'FR' ? 'Tout voir' : 'View All'} <ChevronRight size={14} />
+                {ui.viewAll} <ChevronRight size={14} />
               </button>
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -903,9 +981,8 @@ export default function App() {
                         aria-label={`View ${titleFor(p)}`}
                       >
                         <img
-                          src={p.image || FALLBACK_IMAGE}
+                          src={resolveProductImage(p.image, p.category)}
                           alt={titleFor(p)}
-                          referrerPolicy="no-referrer"
                           onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
                           className="w-full h-full object-cover group-hover:scale-105 transition duration-700"
                           loading="lazy"
@@ -955,11 +1032,11 @@ export default function App() {
             <div className="absolute inset-0 opacity-10" style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23C9A86A' fill-opacity='0.3'%3E%3Ccircle cx='20' cy='20' r='1.5'/%3E%3C/g%3E%3C/svg%3E")` }} />
             <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-12 grid md:grid-cols-3 gap-8">
               {[
-                { icon: Heart, title: lang === 'TH' ? 'ปกป้องเสือดาว' : lang === 'FR' ? 'Protéger les Léopards' : 'Protect Leopards', desc: lang === 'TH' ? '3% ของทุกยอดขายสนับสนุนการลาดตระเวนต่อต้านการลักลอบล่าสัตว์' : lang === 'FR' ? '3% de chaque vente finance les patrouilles anti-braconnage' : '3% of every sale funds anti-poaching patrols' },
-                { icon: Users, title: lang === 'TH' ? 'สนับสนุนช่างฝีมือ' : lang === 'FR' ? 'Soutenir les Artisans' : 'Support Artisans', desc: lang === 'TH' ? 'ค่าจ้างที่เป็นธรรมสำหรับ 47 อะเทลิเยร์ทั่วโลก' : lang === 'FR' ? 'Salaires équitables pour 47 ateliers mondiaux' : 'Fair wages for 47 ateliers worldwide' },
-                { icon: Leaf, title: lang === 'TH' ? 'ฟื้นฟูถิ่นอาศัย' : lang === 'FR' ? 'Restaurer l’Habitat' : 'Restore Habitat', desc: lang === 'TH' ? '3,420 เฮกตาร์ที่ได้รับการปกป้องและฟื้นฟู' : lang === 'FR' ? '3 420 hectares protégés et restaurés' : '3,420 hectares protected & restored' },
+                { icon: Heart, title: ui.protectLeopardsTitle, desc: ui.protectLeopardsDesc },
+                { icon: Users, title: ui.supportArtisansTitle, desc: ui.supportArtisansDesc },
+                { icon: Leaf, title: ui.restoreHabitatTitle, desc: ui.restoreHabitatDesc },
               ].map(card => (
-                <div key={card.title} className="glass-dark rounded-[20px] p-6">
+                <div key={card.title} className="liquid-glass-dark rounded-[22px] p-6">
                   <card.icon className="text-[#C9A86A]" size={22} />
                   <h3 className="font-display text-lg font-medium mt-3">{card.title}</h3>
                   <p className="text-sm text-white/70 mt-2 leading-6">{card.desc}</p>
@@ -970,25 +1047,35 @@ export default function App() {
         </>
       )}
 
-      {/* MARKETPLACE */}
-      {(view === 'marketplace' || view === 'home') && (
+      {/* MARKETPLACE (Supports Grid + Apple DUO Adaptive Split-Pane Inspector) */}
+      {(view === 'marketplace' || view === 'home') && (() => {
+        const displayedProducts = view === 'home' ? filtered.slice(0, 8) : filtered
+        const activeDuo = duoProduct && filtered.some(x => x.id === duoProduct.id)
+          ? duoProduct
+          : displayedProducts[0] || null
+        const duoGallery = activeDuo
+          ? (activeDuo.images && activeDuo.images.length > 0 ? activeDuo.images : [activeDuo.image]).map(img => resolveProductImage(img, activeDuo.category))
+          : []
+        const activeDuoImg = activeDuo ? (duoGallery[duoImageIdx] || resolveProductImage(activeDuo.image, activeDuo.category)) : FALLBACK_IMAGE
+
+        return (
         <section ref={marketplaceRef} className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {view === 'marketplace' && (
             <div className="mb-6">
               <h1 className="font-display text-3xl font-medium">{t.nav.marketplace}</h1>
-              <p className="text-sm text-[#8B7355] mt-1">{filtered.length} {lang === 'TH' ? 'ชิ้นงาน' : lang === 'FR' ? 'pièces' : 'atelier pieces'} • {lang === 'TH' ? 'ราคาอัปเดตตามสกุลเงินที่เลือก' : lang === 'FR' ? 'Prix synchronisés avec la devise' : 'Prices synced to selected currency'}</p>
+              <p className="text-sm text-[#8B7355] mt-1">{filtered.length} {ui.atelierPieces} • {ui.currencySynced}</p>
             </div>
           )}
           {view === 'home' && (
             <div className="flex items-center justify-between mb-6">
-              <h2 className="font-display text-2xl font-medium">{lang === 'TH' ? 'บาซาร์ทั้งหมด' : lang === 'FR' ? 'Le Bazar Complet' : 'The Full Bazaar'}</h2>
+              <h2 className="font-display text-2xl font-medium">{ui.fullBazaar}</h2>
               <button onClick={() => setView('marketplace')} className="hidden sm:flex items-center gap-2 text-xs font-semibold tracking-widest border border-[#C9A86A]/30 rounded-full px-4 py-2 hover:bg-white transition">
-                {lang === 'TH' ? 'เรียกดูทั้งหมด' : lang === 'FR' ? 'Parcourir tout' : 'Browse All'} <ChevronRight size={14} />
+                {ui.browseAll} <ChevronRight size={14} />
               </button>
             </div>
           )}
 
-          {/* Filters row */}
+          {/* Filters + Apple DUO Toggle row */}
           <div className="flex flex-wrap items-center gap-3 mb-6">
             <div className="flex items-center gap-2 text-xs text-[#8B7355]">
               <span className="hidden sm:inline font-medium tracking-wide">FILTER:</span>
@@ -1003,100 +1090,229 @@ export default function App() {
                 <option value="vintage">{t.categories.vintage}</option>
               </select>
             </div>
-            <div className="ml-auto flex items-center gap-2 text-[11px] text-[#8B7355] bg-white border border-[#C9A86A]/15 rounded-full px-3 py-2">
+
+            {/* Apple DUO Split-Pane Layout Switcher */}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !duoMode
+                setDuoMode(next)
+                if (next && !duoProduct && displayedProducts.length > 0) {
+                  setDuoProduct(displayedProducts[0])
+                  setDuoImageIdx(0)
+                }
+                if (next) toast(ui.duoActiveToast)
+              }}
+              aria-pressed={duoMode}
+              className={`liquid-pill hidden lg:inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold border transition ${
+                duoMode
+                  ? 'bg-[#0F3D2E] text-[#C9A86A] border-[#0F3D2E] shadow-md'
+                  : 'bg-white text-[#0F3D2E] border-[#C9A86A]/30 hover:bg-[#FFF8E8]'
+              }`}
+            >
+              {duoMode ? <Columns2 size={14} /> : <LayoutGrid size={14} />}
+              <span>{duoMode ? t.nav.duoOn : t.nav.duoOff}</span>
+            </button>
+
+            <div className="ml-auto flex items-center gap-2 text-[11px] text-[#8B7355] liquid-glass rounded-full px-3.5 py-2">
               <span className="w-2 h-2 rounded-full bg-[#C9A86A] animate-pulse" />
-              {lang === 'TH' ? 'สกุลเงิน' : lang === 'FR' ? 'Devise' : 'Currency'}: <span className="font-bold text-[#0F3D2E]">{currency} • {currencies[currency].symbol}</span> • Shopify Synced ✓
+              {ui.currencyLabel}: <span className="font-bold text-[#0F3D2E]">{currency} • {currencies[currency].symbol}</span> • Shopify Synced ✓
             </div>
           </div>
 
-          {/* Product Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
-            {(view === 'home' ? filtered.slice(0, 8) : filtered).map(p => {
-              const saved = isInWishlist(p.id)
-              return (
-                <article key={p.id} className="group bg-white rounded-[20px] overflow-hidden border border-[#C9A86A]/12 hover:border-[#C9A86A]/30 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col">
-                  <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8]">
-                    <button
-                      type="button"
-                      onClick={() => openProduct(p)}
-                      className="block w-full h-full text-left"
-                      aria-label={`View ${titleFor(p)}`}
-                    >
-                      <img
-                        src={p.image || FALLBACK_IMAGE}
-                        alt={titleFor(p)}
-                        referrerPolicy="no-referrer"
-                        onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
-                        className="w-full h-full object-cover group-hover:scale-[1.04] transition duration-700"
-                        loading="lazy"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/20 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition" />
-                      {p.badge && <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">{p.badge}</span>}
-                      {p.stock < 5 && p.stock > 0 && <span className="absolute bottom-3 right-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">{lang === 'TH' ? `เหลือ ${p.stock} ชิ้น` : lang === 'FR' ? `Plus que ${p.stock}` : `Only ${p.stock} left`}</span>}
-                      {p.stock === 0 && <span className="absolute inset-0 bg-white/70 backdrop-blur-sm flex items-center justify-center text-xs font-bold tracking-widest">{t.product.soldOut}</span>}
-                      <span className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-md text-[#0F3D2E] text-[10px] font-semibold px-2.5 py-1 rounded-full border border-[#C9A86A]/20 flex items-center gap-1">
-                        <Eye size={10} /> {t.product.view}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleWishlist(p)}
-                      aria-pressed={saved}
-                      aria-label={saved ? `Remove ${titleFor(p)} from wishlist` : `Save ${titleFor(p)} to wishlist`}
-                      className={`absolute top-3 right-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
-                        saved
-                          ? 'bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40'
-                          : 'bg-white/95 text-[#0F3D2E] border border-[#C9A86A]/25 hover:bg-white'
-                      }`}
-                    >
-                      <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'} />
-                    </button>
-                  </div>
-                  <div className="p-3.5 sm:p-4 flex flex-col flex-1">
-                    <div className="flex items-center gap-1.5 text-[10px] tracking-[0.12em] text-[#8B7355] font-medium">
-                      <span className="w-1 h-1 rounded-full bg-[#C9A86A]" /> {p.origin} • {p.category}
-                    </div>
-                    <h3 className="font-medium text-[13px] leading-5 mt-1.5 line-clamp-2 min-h-[40px]">{titleFor(p)}</h3>
-                    <p className="text-[11px] text-[#8B7355] mt-1 line-clamp-2 leading-4 hidden sm:block">{stripHtml(descFor(p)).slice(0, 90)}…</p>
-                    <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#C9A86A]/10">
-                      <div>
-                        <div className="text-[11px] text-[#8B7355] line-through hidden sm:block tabular-nums">{formatPrice(p.price_thb * 1.2, currency)}</div>
-                        <div className="font-semibold text-[15px] text-[#0F3D2E] tabular-nums">{formatPrice(p.price_thb, currency)}</div>
-                        <div className="text-[10px] text-emerald-700 font-medium flex items-center gap-1"><Leaf size={10} /> {t.product.impact}</div>
-                      </div>
+          <div className={duoMode && activeDuo ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start' : ''}>
+            {/* Product Grid */}
+            <div className={duoMode && activeDuo ? 'lg:col-span-7 grid grid-cols-2 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5' : 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5'}>
+              {displayedProducts.map(p => {
+                const saved = isInWishlist(p.id)
+                const isInspected = duoMode && activeDuo?.id === p.id
+                return (
+                  <article key={p.id} className={`group glass-card rounded-[22px] overflow-hidden hover:border-[#C9A86A]/45 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col ${isInspected ? 'ring-2 ring-[#0F3D2E] border-[#0F3D2E]' : ''}`}>
+                    <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8]">
                       <button
                         type="button"
-                        onClick={() => addToBag(p)}
-                        disabled={p.stock === 0}
-                        className="bg-[#0F3D2E] text-white rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-md hover:shadow-lg active:scale-95 whitespace-nowrap shrink-0"
-                        aria-label={t.product.addToBag}
+                        onClick={() => {
+                          if (duoMode) {
+                            setDuoProduct(p)
+                            setDuoImageIdx(0)
+                          } else {
+                            openProduct(p)
+                          }
+                        }}
+                        className="block w-full h-full text-left"
+                        aria-label={`View ${titleFor(p)}`}
                       >
-                        <ShoppingBag size={14} /> <span className="hidden sm:inline">{t.product.addToBag}</span><span className="sm:hidden">Add</span>
+                        <img
+                          src={resolveProductImage(p.image, p.category)}
+                          alt={titleFor(p)}
+                          onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                          className="w-full h-full object-cover group-hover:scale-[1.04] transition duration-700"
+                          loading="lazy"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/20 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition" />
+                        {p.badge && <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">{p.badge}</span>}
+                        {p.stock < 5 && p.stock > 0 && <span className="absolute bottom-3 right-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">{ui.onlyLeft(p.stock)}</span>}
+                        {p.stock === 0 && <span className="absolute inset-0 bg-white/70 backdrop-blur-sm flex items-center justify-center text-xs font-bold tracking-widest">{t.product.soldOut}</span>}
+                        <span className="absolute bottom-3 left-3 liquid-glass text-[#0F3D2E] text-[10px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1">
+                          <Eye size={10} /> {t.product.view}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleWishlist(p)}
+                        aria-pressed={saved}
+                        aria-label={saved ? `Remove ${titleFor(p)} from wishlist` : `Save ${titleFor(p)} to wishlist`}
+                        className={`liquid-pill absolute top-3 right-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
+                          saved
+                            ? 'bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40'
+                            : 'bg-white/95 text-[#0F3D2E] border border-[#C9A86A]/25 hover:bg-white'
+                        }`}
+                      >
+                        <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'} />
                       </button>
                     </div>
+                    <div className="p-3.5 sm:p-4 flex flex-col flex-1">
+                      <div className="flex items-center gap-1.5 text-[10px] tracking-[0.12em] text-[#8B7355] font-medium">
+                        <span className="w-1 h-1 rounded-full bg-[#C9A86A]" /> {p.origin} • {p.category}
+                      </div>
+                      <h3 className="font-medium text-[13px] leading-5 mt-1.5 line-clamp-2 min-h-[40px]">{titleFor(p)}</h3>
+                      <p className="text-[11px] text-[#8B7355] mt-1 line-clamp-2 leading-4 hidden sm:block">{stripHtml(descFor(p)).slice(0, 90)}…</p>
+                      <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#C9A86A]/10">
+                        <div>
+                          <div className="text-[11px] text-[#8B7355] line-through hidden sm:block tabular-nums">{formatPrice(p.price_thb * 1.2, currency)}</div>
+                          <div className="font-semibold text-[15px] text-[#0F3D2E] tabular-nums">{formatPrice(p.price_thb, currency)}</div>
+                          <div className="text-[10px] text-emerald-700 font-medium flex items-center gap-1"><Leaf size={10} /> {t.product.impact}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => addToBag(p)}
+                          disabled={p.stock === 0}
+                          className="liquid-pill bg-[#0F3D2E] text-white rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-md hover:shadow-lg whitespace-nowrap shrink-0"
+                          aria-label={t.product.addToBag}
+                        >
+                          <ShoppingBag size={14} /> <span className="hidden sm:inline">{t.product.addToBag}</span><span className="sm:hidden">Add</span>
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+
+            {/* Apple DUO Adaptive Split-Pane Studio Inspector */}
+            {duoMode && activeDuo && (
+              <aside aria-label={ui.duoInspectorLabel} className="hidden lg:block lg:col-span-5 sticky top-[134px] liquid-glass rounded-[28px] p-5 shadow-2xl">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#C9A86A]/20">
+                  <span className="text-[10px] font-bold tracking-[0.16em] text-[#8B7355] uppercase flex items-center gap-1.5">
+                    <Columns2 size={13} className="text-[#C9A86A]" /> {ui.duoInspectorLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openProduct(activeDuo)}
+                    className="text-xs font-semibold text-[#0F3D2E] hover:text-[#1A5C45] inline-flex items-center gap-1"
+                  >
+                    {ui.openFullDetails} <ArrowUpRight size={13} />
+                  </button>
+                </div>
+
+                <div className="relative aspect-[4/3] rounded-[20px] overflow-hidden bg-[#FFF8E8] mt-4 border border-[#C9A86A]/20">
+                  <img
+                    src={activeDuoImg}
+                    alt={titleFor(activeDuo)}
+                    onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                    className="w-full h-full object-cover"
+                  />
+                  {activeDuo.badge && (
+                    <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">
+                      {activeDuo.badge}
+                    </span>
+                  )}
+                </div>
+
+                {duoGallery.length > 1 && (
+                  <div className="grid grid-cols-4 gap-2 mt-3">
+                    {duoGallery.slice(0, 4).map((thumb, idx) => (
+                      <button
+                        key={`${thumb}-${idx}`}
+                        type="button"
+                        onClick={() => setDuoImageIdx(idx)}
+                        className={`aspect-square rounded-xl overflow-hidden border-2 transition ${duoImageIdx === idx ? 'border-[#0F3D2E]' : 'border-transparent opacity-70 hover:opacity-100'}`}
+                      >
+                        <img src={thumb} alt="" className="w-full h-full object-cover" />
+                      </button>
+                    ))}
                   </div>
-                </article>
-              )
-            })}
+                )}
+
+                <div className="mt-4">
+                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#8B7355] font-semibold">
+                    {activeDuo.origin} • {activeDuo.category} • {activeDuo.stock} in stock
+                  </div>
+                  <h2 className="font-display text-2xl font-medium text-[#0F3D2E] mt-1 leading-snug">
+                    {titleFor(activeDuo)}
+                  </h2>
+                  <div className="flex items-baseline gap-3 mt-2">
+                    <span className="font-display text-2xl font-semibold text-[#0F3D2E] tabular-nums">
+                      {formatPrice(activeDuo.price_thb, currency)}
+                    </span>
+                    <span className="text-xs text-[#8B7355] line-through tabular-nums">
+                      {formatPrice(activeDuo.price_thb * 1.2, currency)}
+                    </span>
+                    <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1 ml-auto">
+                      <Leaf size={11} /> {formatPrice(Math.round(activeDuo.price_thb * 0.03), currency)} {ui.goesToFund}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#0F3D2E]/80 leading-relaxed mt-3 line-clamp-4">
+                    {stripHtml(descFor(activeDuo))}
+                  </p>
+                  <div className="flex items-center gap-2.5 mt-5">
+                    <button
+                      type="button"
+                      onClick={() => addToBag(activeDuo)}
+                      disabled={activeDuo.stock === 0}
+                      className="liquid-pill flex-1 bg-[#0F3D2E] text-white rounded-full py-3 px-4 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 transition flex items-center justify-center gap-2 shadow-md"
+                    >
+                      <ShoppingBag size={15} /> {activeDuo.stock === 0 ? t.product.soldOut : t.product.addToBag}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleWishlist(activeDuo)}
+                      aria-pressed={isInWishlist(activeDuo.id)}
+                      className={`liquid-pill w-11 h-11 rounded-full border flex items-center justify-center transition ${
+                        isInWishlist(activeDuo.id)
+                          ? 'bg-[#0F3D2E] text-[#C9A86A] border-[#C9A86A]'
+                          : 'bg-white text-[#0F3D2E] border-[#C9A86A]/35 hover:bg-[#FFF8E8]'
+                      }`}
+                    >
+                      <Heart size={16} fill={isInWishlist(activeDuo.id) ? '#C9A86A' : 'none'} />
+                    </button>
+                  </div>
+                </div>
+              </aside>
+            )}
           </div>
+
           {filtered.length === 0 && (
             <div className="text-center py-16 glass-card rounded-[24px] mt-6">
               <Search size={32} className="mx-auto text-[#C9A86A]/50" />
-              <p className="text-sm text-[#8B7355] mt-3">{lang === 'TH' ? 'ไม่พบสินค้า' : lang === 'FR' ? 'Aucun produit trouvé' : 'No pieces found'}</p>
-              <button onClick={() => { setSearch(''); setCategory('all') }} className="mt-4 text-xs font-semibold bg-[#0F3D2E] text-white px-5 py-2 rounded-full">Clear filters</button>
+              <p className="text-sm text-[#8B7355] mt-3">{ui.noPiecesFound}</p>
+              <button onClick={() => { setSearch(''); setCategory('all') }} className="mt-4 text-xs font-semibold bg-[#0F3D2E] text-white px-5 py-2 rounded-full">{ui.clearFilters}</button>
             </div>
           )}
         </section>
-      )}
+        )
+      })()}
 
       {/* PRODUCT DETAIL */}
       {view === 'product' && selectedProduct && (() => {
-        const gallery = (selectedProduct.images && selectedProduct.images.length > 0 ? selectedProduct.images : [selectedProduct.image]).filter(Boolean)
-        const mainImg = gallery[activeImageIdx] || selectedProduct.image || FALLBACK_IMAGE
+        const gallery = (selectedProduct.images && selectedProduct.images.length > 0 ? selectedProduct.images : [selectedProduct.image])
+          .filter(Boolean)
+          .map(img => resolveProductImage(img, selectedProduct.category))
+        const mainImg = gallery[activeImageIdx] || resolveProductImage(selectedProduct.image, selectedProduct.category)
         return (
         <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <button onClick={() => setView('marketplace')} className="flex items-center gap-2 text-xs font-medium text-[#8B7355] hover:text-[#0F3D2E] mb-4">
-            ← {lang === 'TH' ? 'กลับไปยังตลาด' : lang === 'FR' ? 'Retour au marché' : 'Back to Marketplace'}
+            ← {ui.backToMarketplace}
           </button>
           <div className="grid lg:grid-cols-2 gap-8">
             <div className="space-y-4">
@@ -1104,7 +1320,6 @@ export default function App() {
                 <img
                   src={mainImg}
                   alt={titleFor(selectedProduct)}
-                  referrerPolicy="no-referrer"
                   onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
                   className="w-full h-full object-cover"
                 />
@@ -1152,10 +1367,10 @@ export default function App() {
                   <span className="bg-emerald-50 text-emerald-700 text-xs font-bold px-2 py-1 rounded-full">20% OFF</span>
                 </div>
                 <div className="text-xs text-[#8B7355] mt-1 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" /> {lang === 'TH' ? 'ราคารวมภาษีแล้ว • สกุลเงินซิงค์กับ Shopify' : lang === 'FR' ? 'TVA incluse • Devise synchronisée Shopify' : 'Tax included • Currency synced to Shopify checkout'} • {currencies[currency].name}
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" /> {ui.taxSynced} • {currencies[currency].name}
                 </div>
                 <div className="mt-3 flex items-center gap-2 text-xs bg-[#0F3D2E] text-[#C9A86A] rounded-full px-3 py-2 w-fit">
-                  <Leaf size={12} /> {formatPrice(Math.round(selectedProduct.price_thb * 0.03), currency)} {lang === 'TH' ? 'บริจาคเพื่อเสือดาว' : lang === 'FR' ? 'reversés au Fonds Léopard' : 'goes to Leopard Fund'}
+                  <Leaf size={12} /> {formatPrice(Math.round(selectedProduct.price_thb * 0.03), currency)} {ui.goesToFund}
                 </div>
               </div>
               <SafeRichText html={descFor(selectedProduct)} className="text-sm leading-7 text-[#0F3D2E]/80 mt-6" />
@@ -1166,7 +1381,7 @@ export default function App() {
                     type="button"
                     onClick={() => addToBag(selectedProduct)}
                     disabled={selectedProduct.stock === 0}
-                    className="flex-1 bg-[#0F3D2E] text-white rounded-full py-4 px-6 font-semibold text-sm tracking-wide hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg flex items-center justify-center gap-2 active:scale-[0.98]"
+                    className="liquid-pill flex-1 bg-[#0F3D2E] text-white rounded-full py-4 px-6 font-semibold text-sm tracking-wide hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg flex items-center justify-center gap-2"
                   >
                     <ShoppingBag size={18} /> {selectedProduct.stock === 0 ? t.product.soldOut : `${t.product.addToBag} — ${formatPrice(selectedProduct.price_thb, currency)}`}
                   </button>
@@ -1179,7 +1394,7 @@ export default function App() {
                         ? `Remove ${titleFor(selectedProduct)} from wishlist`
                         : `Save ${titleFor(selectedProduct)} to wishlist`
                     }
-                    className={`rounded-full px-6 py-4 font-semibold text-sm border transition flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
+                    className={`liquid-pill rounded-full px-6 py-4 font-semibold text-sm border transition flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
                       isInWishlist(selectedProduct.id)
                         ? 'bg-[#FFF8E8] border-[#C9A86A] text-[#0F3D2E] shadow-sm'
                         : 'bg-white border-[#C9A86A]/35 text-[#0F3D2E] hover:bg-[#FFF8E8]'
@@ -1191,29 +1406,19 @@ export default function App() {
                       className={isInWishlist(selectedProduct.id) ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'}
                     />
                     <span>
-                      {isInWishlist(selectedProduct.id)
-                        ? lang === 'TH'
-                          ? 'บันทึกในรายการโปรดแล้ว'
-                          : lang === 'FR'
-                            ? 'Enregistré en favoris'
-                            : 'Saved to Wishlist'
-                        : lang === 'TH'
-                          ? 'เพิ่มในรายการโปรด'
-                          : lang === 'FR'
-                            ? 'Ajouter aux favoris'
-                            : 'Save to Wishlist'}
+                      {isInWishlist(selectedProduct.id) ? ui.savedToWishlist : ui.saveToWishlist}
                     </span>
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-[11px] text-center">
-                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><Truck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{lang === 'TH' ? 'ส่งฟรี' : lang === 'FR' ? 'Livraison gratuite' : 'Free Shipping'}</div><div className="text-[#8B7355]">2-4 days</div></div>
-                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><RotateCcw size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{lang === 'TH' ? 'คืนฟรี' : lang === 'FR' ? 'Retours gratuits' : 'Free Returns'}</div><div className="text-[#8B7355]">30 days</div></div>
+                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><Truck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.freeShippingLabel}</div><div className="text-[#8B7355]">2-4 days</div></div>
+                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><RotateCcw size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.freeReturns}</div><div className="text-[#8B7355]">30 days</div></div>
                   <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><ShieldCheck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">Authentic</div><div className="text-[#8B7355]">Verified</div></div>
                 </div>
-                <div className="glass rounded-2xl p-4 flex items-start gap-3">
+                <div className="liquid-glass rounded-2xl p-4 flex items-start gap-3">
                   <Info size={16} className="text-[#C9A86A] mt-0.5 shrink-0" />
                   <div className="text-xs leading-5 text-[#0F3D2E]/70">
-                    <span className="font-semibold text-[#0F3D2E]">Shopify Checkout:</span> {lang === 'TH' ? 'ราคาที่ชำระจะตรงกับสกุลเงินที่เลือกด้านบน การบริจาค 3% จะถูกบันทึกอัตโนมัติ' : lang === 'FR' ? 'Le prix au paiement correspond à la devise sélectionnée. Le don de 3% est enregistré automatiquement.' : 'Price at checkout matches your selected currency. 3% donation is auto-recorded to the impact ledger.'}
+                    <span className="font-semibold text-[#0F3D2E]">Shopify Checkout:</span> {ui.shopifyNote}
                   </div>
                 </div>
               </div>
@@ -1284,7 +1489,7 @@ export default function App() {
 
           <div className="grid lg:grid-cols-3 gap-6 mt-6">
             <div className="lg:col-span-2 glass-card rounded-[20px] p-6">
-              <h3 className="font-semibold flex items-center gap-2"><TrendingUp size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'การบริจาคตามวันที่ (14 วันล่าสุด)' : lang === 'FR' ? 'Dons par date (14 derniers jours)' : 'Donations by Date (Last 14 Days)'}</h3>
+              <h3 className="font-semibold flex items-center gap-2"><TrendingUp size={16} className="text-[#C9A86A]" /> {ui.donationsByDate}</h3>
               <div className="mt-6 flex items-end gap-1 h-32">
                 {byDateSeries.map((d, i) => {
                   const h = Math.max(8, (d.amount / maxAmount) * 100)
@@ -1304,7 +1509,7 @@ export default function App() {
 
             <div className="space-y-6">
               <div className="glass-card rounded-[20px] p-6">
-                <h3 className="font-semibold flex items-center gap-2"><Globe size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ตามประเทศ' : lang === 'FR' ? 'Par pays' : 'By Country'}</h3>
+                <h3 className="font-semibold flex items-center gap-2"><Globe size={16} className="text-[#C9A86A]" /> {ui.byCountry}</h3>
                 <div className="mt-4 space-y-3">
                   {byCountrySeries.slice(0, 5).map(c => (
                     <div key={c.country} className="flex items-center justify-between">
@@ -1315,7 +1520,7 @@ export default function App() {
                 </div>
               </div>
               <div className="glass-card rounded-[20px] p-6">
-                <h3 className="font-semibold flex items-center gap-2"><Gift size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ตามหมวดหมู่' : lang === 'FR' ? 'Par catégorie' : 'By Category'}</h3>
+                <h3 className="font-semibold flex items-center gap-2"><Gift size={16} className="text-[#C9A86A]" /> {ui.byCategory}</h3>
                 <div className="mt-4 space-y-3">
                   {byCategorySeries.slice(0, 5).map(c => (
                     <div key={c.category} className="flex items-center justify-between">
@@ -1328,8 +1533,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="mt-6 glass rounded-[20px] p-6 border border-[#C9A86A]/20">
-            <h3 className="font-semibold flex items-center gap-2"><Zap size={16} className="text-[#C9A86A]" /> {lang === 'TH' ? 'ธุรกรรมล่าสุด' : lang === 'FR' ? 'Contributions récentes' : 'Recent Contributions'}</h3>
+          <div className="mt-6 liquid-glass rounded-[20px] p-6 border border-[#C9A86A]/20">
+            <h3 className="font-semibold flex items-center gap-2"><Zap size={16} className="text-[#C9A86A]" /> {ui.recentContributions}</h3>
             <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {recentSeries.map(r => (
                 <div key={r.id || r.orderId} className="bg-white rounded-2xl p-4 border border-[#C9A86A]/10 flex items-center justify-between">
@@ -1363,7 +1568,7 @@ export default function App() {
                   <span className="bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs font-medium">Level {explorerLevel} Explorer</span>
                 </div>
               </div>
-              <img src="https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=400&q=80" alt="Kids safari" className="w-full lg:w-72 h-48 object-cover rounded-[20px] border-2 border-white/20" />
+              <img src={LEOPARD_STUDIO_IMAGES.kids} alt="Petite Rosette Leopard Safari" className="w-full lg:w-72 h-48 object-cover rounded-[20px] border-2 border-white/20" />
             </div>
           </div>
 
@@ -1503,7 +1708,7 @@ export default function App() {
               <div className="inline-flex items-center gap-2 bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-3 py-1.5 text-[11px] tracking-[0.14em] font-semibold">MAISON ROSETTE • EST. 2019</div>
               <h1 className="font-display text-4xl sm:text-5xl font-light leading-tight mt-4">Luxury with<br /><span className="italic text-[#C9A86A]">Purpose</span></h1>
               <p className="text-sm leading-7 text-[#0F3D2E]/70 mt-4">
-                {lang === 'TH' ? 'โรเซตต์ บาซาร์ ก่อตั้งที่กรุงเทพฯ โดยดีไซเนอร์ชาวฝรั่งเศส-ไทย เราคัดสรรเฉพาะสินค้าลายเสือดาวจากอเตลิเยร์ที่ยั่งยืนทั่วโลก ทุกการซื้อช่วยปกป้องเสือดาวป่าและสนับสนุนช่างฝีมือท้องถิ่น' : lang === 'FR' ? 'Fondée à Bangkok par une designer franco-thaïe, Rosette Bazaar ne propose que des pièces léopard issues d’ateliers durables. Chaque achat protège les léopards sauvages et soutient les artisans locaux.' : 'Founded in Bangkok by a Franco-Thai designer, Rosette Bazaar curates only leopard-print pieces from sustainable ateliers. Every purchase protects wild leopards and supports local artisans.'}
+                {ui.aboutStory}
               </p>
               <div className="grid grid-cols-3 gap-4 mt-8">
                 {[
@@ -1519,8 +1724,8 @@ export default function App() {
               </div>
             </div>
             <div className="relative">
-              <img src="https://images.unsplash.com/photo-1445205170230-053b83016050?w=800&q=80" alt="Atelier" className="rounded-[24px] w-full aspect-[4/3] object-cover border border-[#C9A86A]/15" />
-              <div className="absolute bottom-4 left-4 right-4 glass rounded-2xl p-4 flex items-center gap-3">
+              <img src={LEOPARD_STUDIO_IMAGES.bags} alt="Maison Rosette Leopard Atelier" className="rounded-[24px] w-full aspect-[4/3] object-cover border border-[#C9A86A]/15" />
+              <div className="absolute bottom-4 left-4 right-4 liquid-glass rounded-2xl p-4 flex items-center gap-3">
                 <img src="/images/logo.png" alt="" className="w-10 h-10 rounded-full object-cover" />
                 <div><div className="text-xs font-bold">Maison Rosette</div><div className="text-[11px] text-[#8B7355]">Bangkok • Paris • Milan</div></div>
                 <span className="ml-auto bg-[#0F3D2E] text-white text-[10px] px-3 py-1 rounded-full font-semibold">VERIFIED</span>
@@ -1560,14 +1765,24 @@ export default function App() {
             {checkoutStep === 'success' && lastConfirmedOrder ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
                 <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center"><Check size={28} className="text-emerald-600" /></div>
-                <h3 className="font-display text-2xl font-semibold mt-4">{lang === 'TH' ? 'ขอบคุณค่ะ!' : lang === 'FR' ? 'Merci !' : 'Thank You!'}</h3>
-                <p className="text-sm text-[#8B7355] mt-2 leading-6">{lang === 'TH' ? 'คำสั่งซื้อของคุณได้รับการยืนยันแล้ว ใบเสร็จ PDF กำลังดาวน์โหลด และการบริจาค 3% ถูกบันทึกแล้ว' : lang === 'FR' ? 'Votre commande est confirmée. Reçu PDF en téléchargement et don de 3% enregistré.' : 'Your order is confirmed. PDF receipt downloading and 3% donation recorded.'}</p>
+                <h3 className="font-display text-2xl font-semibold mt-4">{ui.thankYou}</h3>
+                <p className="text-sm text-[#8B7355] mt-2 leading-6">{ui.orderConfirmedDesc}</p>
                 <div className="mt-6 bg-white border border-[#C9A86A]/15 rounded-2xl p-4 w-full text-left text-xs space-y-2">
                   <div className="flex justify-between"><span className="text-[#8B7355]">Order</span><span className="font-semibold tabular-nums">#{lastConfirmedOrder.id.slice(0, 12)}</span></div>
                   <div className="flex justify-between"><span className="text-[#8B7355]">{t.cart.donation}</span><span className="font-semibold text-emerald-700 tabular-nums">{formatPrice(lastConfirmedOrder.donation_thb, currency)}</span></div>
                   <div className="flex justify-between font-bold border-t border-[#C9A86A]/15 pt-2"><span>{t.cart.total}</span><span className="tabular-nums">{formatPrice(lastConfirmedOrder.total_thb, currency)}</span></div>
                 </div>
                 <div className="mt-5 w-full space-y-2.5">
+                  {shopifyCheckoutUrl && (
+                    <a
+                      href={shopifyCheckoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md"
+                    >
+                      Continue to Shopify Checkout <ArrowUpRight size={15} />
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => void generateReceiptPDF(lastConfirmedOrder, lang)}
@@ -1577,19 +1792,19 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setView('orders') }}
+                    onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setShopifyCheckoutUrl(null); setView('orders') }}
                     className="w-full bg-[#C9A86A] text-[#0F3D2E] rounded-full py-3 font-semibold text-sm hover:bg-[#E8C99A] transition"
                   >
                     View {t.nav.orders}
                   </button>
-                  <button onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setView('marketplace') }} className="w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm">{t.cart.continue}</button>
+                  <button onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setShopifyCheckoutUrl(null); setView('marketplace') }} className="w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm">{t.cart.continue}</button>
                 </div>
               </div>
             ) : cart.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
                 <div className="w-20 h-20 rounded-full bg-[#FFF8E8] border border-[#C9A86A]/15 flex items-center justify-center"><ShoppingBag size={28} className="text-[#C9A86A]/50" /></div>
                 <p className="text-sm font-medium mt-4">{t.cart.empty}</p>
-                <p className="text-xs text-[#8B7355] mt-1">{lang === 'TH' ? 'เพิ่มสินค้าลายเสือดาวสุดหรูลงกระเป๋าของคุณ' : lang === 'FR' ? 'Ajoutez des pièces léopard à votre panier' : 'Add some leopard luxury to your bag'}</p>
+                <p className="text-xs text-[#8B7355] mt-1">{ui.addLeopardLuxury}</p>
                 <button onClick={() => { setCartOpen(false); setView('marketplace') }} className="mt-6 bg-[#0F3D2E] text-white rounded-full px-6 py-2.5 text-sm font-semibold">{t.cart.continue}</button>
               </div>
             ) : (
@@ -1597,7 +1812,7 @@ export default function App() {
                 <div className="flex-1 overflow-auto p-4 space-y-3">
                   {cart.map(item => (
                     <div key={item.id} className="bg-white rounded-2xl p-3 flex gap-3 border border-[#C9A86A]/10">
-                      <img src={item.image} alt={titleFor(item)} className="w-20 h-20 rounded-xl object-cover bg-[#FFF8E8]" />
+                      <img src={resolveProductImage(item.image, item.category)} alt={titleFor(item)} className="w-20 h-20 rounded-xl object-cover bg-[#FFF8E8]" />
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-semibold leading-tight line-clamp-2">{titleFor(item)}</div>
                         <div className="text-[11px] text-[#8B7355]">{item.origin}</div>
@@ -1643,7 +1858,7 @@ export default function App() {
                     <div className="flex justify-between"><span className="text-[#8B7355]">{t.cart.subtotal}</span><span className="font-semibold">{formatPrice(subtotalTHB, currency)}</span></div>
                     <div className="flex justify-between text-emerald-700 bg-emerald-50 rounded-full px-3 py-2 border border-emerald-100"><span className="flex items-center gap-1"><Leaf size={12} /> {t.cart.donation}</span><span className="font-bold">{formatPrice(donationTHB, currency)}</span></div>
                     <div className="flex justify-between font-bold text-base border-t border-[#C9A86A]/15 pt-3"><span>{t.cart.total}</span><span>{formatPrice(subtotalTHB, currency)}</span></div>
-                    <div className="text-[11px] text-[#8B7355] flex items-center gap-1"><Info size={12} /> {lang === 'TH' ? 'ราคารวมการบริจาค 3% แล้ว • ชำระผ่าน Shopify' : lang === 'FR' ? '3% inclus • Paiement via Shopify' : '3% donation included • Charged via Shopify'}</div>
+                    <div className="text-[11px] text-[#8B7355] flex items-center gap-1"><Info size={12} /> {ui.donationIncludedShopify}</div>
                   </div>
 
                   {checkoutStep === 'cart' ? (
@@ -1721,6 +1936,16 @@ export default function App() {
       {/* Floating Chat with Concierge */}
       <ConciergeChat lang={lang} isOpen={conciergeOpen} onOpenChange={setConciergeOpen} />
 
+      {/* 100% Responsive iOS 27 Liquid Glass One-Hand Navigation Bar with Back to Top */}
+      <OneHandNavBar
+        currentView={view}
+        lang={lang}
+        wishlistCount={wishlistIds.length}
+        cartCount={cartCount}
+        onSelectView={(v) => setView(v)}
+        onOpenBag={() => setCartOpen(true)}
+      />
+
       {/* Footer */}
       <footer className="mt-12 bg-[#0F3D2E] text-[#FFF8E7] relative overflow-hidden">
         <div className="absolute inset-0 opacity-5" style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23C9A86A' fill-opacity='0.4'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")` }} />
@@ -1729,19 +1954,15 @@ export default function App() {
           <div className="mb-10 pb-8 border-b border-white/10 grid lg:grid-cols-[1.1fr_0.9fr] gap-6 items-center">
             <div>
               <div className="text-[10px] tracking-[0.18em] font-semibold text-[#C9A86A] uppercase">
-                {lang === 'TH' ? 'จดหมายข่าวเมซง โรเซตต์' : lang === 'FR' ? 'LE JOURNAL MAISON ROSETTE' : 'THE ATELIER DISPATCH'}
+                {ui.newsletterEyebrow}
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-light text-[#FFF8E7] mt-1">
-                {lang === 'TH'
-                  ? 'รับสิทธิ์เข้าถึงคอลเลกชันพิเศษและรายงานการอนุรักษ์'
-                  : lang === 'FR'
-                    ? 'Accès privé aux nouvelles pièces et rapports de conservation'
-                    : 'Private previews, limited editions & conservation dispatches'}
+                {ui.newsletterHeading}
               </h2>
             </div>
             <form onSubmit={handleNewsletterSubmit} className="flex flex-col sm:flex-row gap-2.5 w-full" noValidate>
               <label htmlFor="footer-newsletter-email" className="sr-only">
-                {lang === 'TH' ? 'อีเมลสำหรับรับข่าวสาร' : lang === 'FR' ? 'Adresse e-mail newsletter' : 'Newsletter email address'}
+                {ui.newsletterEmailLabel}
               </label>
               <input
                 id="footer-newsletter-email"
@@ -1749,7 +1970,7 @@ export default function App() {
                 required
                 value={newsletterEmail}
                 onChange={e => setNewsletterEmail(e.target.value)}
-                placeholder={lang === 'TH' ? 'กรอกอีเมลของคุณ...' : lang === 'FR' ? 'votre@email.com' : 'Enter your email address...'}
+                placeholder={ui.newsletterPlaceholder}
                 className="flex-1 bg-white/10 border border-white/20 text-white placeholder:text-white/50 rounded-full px-5 py-3 text-sm focus:outline-none focus:border-[#C9A86A] focus:ring-2 focus:ring-[#C9A86A]/30"
               />
               <button
@@ -1757,9 +1978,7 @@ export default function App() {
                 disabled={newsletterLoading}
                 className="bg-[#C9A86A] text-[#0F3D2E] hover:bg-[#E8C99A] disabled:opacity-60 rounded-full px-6 py-3 text-xs font-bold tracking-[0.12em] uppercase transition whitespace-nowrap shrink-0 shadow-md"
               >
-                {newsletterLoading
-                  ? lang === 'TH' ? 'กำลังบันทึก...' : lang === 'FR' ? 'Envoi...' : 'Joining...'
-                  : lang === 'TH' ? 'รับข่าวสาร' : lang === 'FR' ? "S'inscrire" : 'Subscribe'}
+                {newsletterLoading ? ui.newsletterJoining : ui.newsletterSubscribe}
               </button>
             </form>
           </div>
@@ -1770,7 +1989,7 @@ export default function App() {
                 <img src="/images/logo.png" alt="Rosette Bazaar" className="w-10 h-10 rounded-full object-cover border border-[#C9A86A]/30" />
                 <div><div className="font-display font-semibold tracking-[0.14em] text-xs">ROSETTE BAZAAR</div><div className="text-[9px] tracking-[0.2em] text-[#C9A86A]">BANGKOK — PARIS</div></div>
               </div>
-              <p className="text-xs text-white/60 mt-4 leading-6">{t.footer.tagline} — {lang === 'TH' ? 'ตลาดลักชัวรีลายเสือดาวแห่งเดียวในโลก' : lang === 'FR' ? 'Le seul marché de luxe léopard au monde' : "The world's only leopard-print luxury marketplace."}</p>
+              <p className="text-xs text-white/60 mt-4 leading-6">{t.footer.tagline} — {ui.footerSubline}</p>
               <div className="flex gap-2 mt-4">
                 {[
                   { code: 'IG', label: 'Instagram @rosette.bazaar' },
@@ -1791,7 +2010,7 @@ export default function App() {
             </div>
             {[
               {
-                title: lang === 'TH' ? 'สำรวจ' : lang === 'FR' ? 'Explorer' : 'Explore',
+                title: ui.exploreCol,
                 links: [
                   { l: t.nav.marketplace, v: 'marketplace' as const },
                   { l: t.nav.wishlist, v: 'wishlist' as const },
@@ -1802,7 +2021,7 @@ export default function App() {
                 ],
               },
               {
-                title: lang === 'TH' ? 'ช่วยเหลือ' : lang === 'FR' ? 'Aide' : 'Help',
+                title: ui.helpCol,
                 links: [
                   { l: 'Shipping & Returns', v: 'legal' as const, tab: 'shipping' as LegalTab },
                   { l: 'Size Guide', v: 'legal' as const, tab: 'sizing' as LegalTab },
@@ -1811,7 +2030,7 @@ export default function App() {
                 ],
               },
               {
-                title: lang === 'TH' ? 'กฎหมาย' : lang === 'FR' ? 'Légal' : 'Legal',
+                title: ui.legalCol,
                 links: [
                   { l: 'Privacy Policy', v: 'legal' as const, tab: 'privacy' as LegalTab },
                   { l: 'Terms of Service', v: 'legal' as const, tab: 'terms' as LegalTab },

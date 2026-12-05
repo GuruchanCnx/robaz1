@@ -16,12 +16,32 @@ export default function LegalInfoSection({
   lang,
   onOpenConcierge,
 }: LegalInfoSectionProps) {
+  const localizedTabs: Partial<Record<Lang, Record<LegalTab, string>>> = {
+    TH: { shipping: 'การจัดส่งและคืนสินค้า', sizing: 'ตารางขนาด', faq: 'FAQ', privacy: 'นโยบายความเป็นส่วนตัว', terms: 'ข้อกำหนดการใช้งาน' },
+    FR: { shipping: 'Livraison & Retours', sizing: 'Guide des Tailles', faq: 'FAQ', privacy: 'Confidentialité', terms: 'Conditions Générales' },
+    JA: { shipping: '配送・返品', sizing: 'サイズガイド', faq: 'FAQ', privacy: 'プライバシー', terms: '利用規約' },
+    ZH: { shipping: '配送与退换', sizing: '尺码指南', faq: '常见问题', privacy: '隐私政策', terms: '服务条款' },
+    KO: { shipping: '배송 및 반품', sizing: '사이즈 가이드', faq: 'FAQ', privacy: '개인정보처리방침', terms: '이용약관' },
+    ES: { shipping: 'Envíos y Devoluciones', sizing: 'Guía de Tallas', faq: 'FAQ', privacy: 'Privacidad', terms: 'Términos' },
+    DE: { shipping: 'Versand & Rückgabe', sizing: 'Größentabelle', faq: 'FAQ', privacy: 'Datenschutz', terms: 'AGB' },
+    IT: { shipping: 'Spedizioni & Resi', sizing: 'Guida alle Taglie', faq: 'FAQ', privacy: 'Privacy', terms: 'Termini' },
+    PT: { shipping: 'Envios e Devoluções', sizing: 'Guia de Tamanhos', faq: 'FAQ', privacy: 'Privacidade', terms: 'Termos' },
+    AR: { shipping: 'الشحن والإرجاع', sizing: 'دليل المقاسات', faq: 'الأسئلة الشائعة', privacy: 'الخصوصية', terms: 'الشروط' },
+    HI: { shipping: 'शिपिंग और रिटर्न', sizing: 'साइज़ गाइड', faq: 'FAQ', privacy: 'गोपनीयता', terms: 'नियम व शर्तें' },
+  };
+  const labels = localizedTabs[lang] || {
+    shipping: 'Shipping & Returns',
+    sizing: 'Size Guide',
+    faq: 'FAQ',
+    privacy: 'Privacy Policy',
+    terms: 'Terms of Service',
+  };
   const tabs: { id: LegalTab; label: string }[] = [
-    { id: 'shipping', label: lang === 'TH' ? 'การจัดส่งและคืนสินค้า' : lang === 'FR' ? 'Livraison & Retours' : 'Shipping & Returns' },
-    { id: 'sizing', label: lang === 'TH' ? 'ตารางขนาด' : lang === 'FR' ? 'Guide des Tailles' : 'Size Guide' },
-    { id: 'faq', label: 'FAQ' },
-    { id: 'privacy', label: lang === 'TH' ? 'นโยบายความเป็นส่วนตัว' : lang === 'FR' ? 'Confidentialité' : 'Privacy Policy' },
-    { id: 'terms', label: lang === 'TH' ? 'ข้อกำหนดการใช้งาน' : lang === 'FR' ? 'Conditions Générales' : 'Terms of Service' },
+    { id: 'shipping', label: labels.shipping },
+    { id: 'sizing', label: labels.sizing },
+    { id: 'faq', label: labels.faq },
+    { id: 'privacy', label: labels.privacy },
+    { id: 'terms', label: labels.terms },
   ];
 
   return (
