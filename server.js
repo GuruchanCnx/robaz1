@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import promptpayHandler from './api/promptpay.js';
+import trackingHandler from './api/tracking.js';
 import uploadHandler from './api/upload.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,7 +30,7 @@ async function startServer() {
     res.status(200).json({ status: 'ok' });
   });
 
-  // Mount remaining utility API handlers (PromptPay & local upload)
+  // Mount remaining utility API handlers (PromptPay, tracking & local upload)
   const mount = (route, handler) => {
     app.all(route, async (req, res, next) => {
       try {
@@ -41,6 +42,7 @@ async function startServer() {
   };
 
   mount('/api/promptpay', promptpayHandler);
+  mount('/api/tracking', trackingHandler);
   mount('/api/upload', uploadHandler);
 
   let vite = null;

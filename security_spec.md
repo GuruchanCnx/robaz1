@@ -8,6 +8,7 @@
 4. **Server Timestamp Integrity**: `createdAt` on creates and `updatedAt` on creates/updates MUST equal `request.time`; `createdAt` and `userId` are immutable after creation.
 5. **Admin Verification**: `isAdmin()` requires `request.auth != null && request.auth.token.email_verified == true` and either the bootstrapped runtime admin email (`banheruka@gmail.com`) or an existing `/admins/{uid}` document.
 6. **Strict Schema & ID Hardening**: All document IDs match `^[a-zA-Z0-9_-]{1,128}$`, every string enforces `.size()` bounds, arrays enforce `.size() <= MAX` bounds, and `keys().hasAll(...)` + `keys().hasOnly(...)` block shadow/ghost fields.
+7. **Newsletter Subscriber PII Isolation**: `/subscribers/{subscriberId}` allows validated email creates (`email` format + `createdAt == request.time`), forbids client updates, and restricts `get`/`list`/`delete` strictly to verified admins.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 
@@ -25,3 +26,5 @@
 | 10 | `orders/o1` | Client `create` with backdated `createdAt` instead of `serverTimestamp()` | `PERMISSION_DENIED` |
 | 11 | `impact_ledger/imp1` | Orphaned `create` pointing to non-existent `orderId` | `PERMISSION_DENIED` |
 | 12 | `admins/attackerUid` | Self-privilege escalation `create` by non-admin user | `PERMISSION_DENIED` |
+| 13 | `subscribers` | Non-admin `list` or `get` attempting to harvest subscriber emails | `PERMISSION_DENIED` |
+| 14 | `subscribers/sub1` | Malformed email or shadow field injection on newsletter signup | `PERMISSION_DENIED` |

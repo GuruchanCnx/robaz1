@@ -303,6 +303,34 @@
         }
       },
       "required": ["title", "icon", "progress", "reward", "desc"]
+    },
+    "Subscriber": {
+      "title": "Subscriber",
+      "description": "Newsletter subscription email collected from the storefront footer.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["EN", "TH", "FR"],
+          "maxLength": 5
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "lang", "source", "createdAt"]
     }
   },
   "firestore": {
@@ -337,6 +365,10 @@
     "/kids_missions/{missionId}": {
       "schema": { "$ref": "#/entities/KidsMission" },
       "description": "Kids Safari conservation missions."
+    },
+    "/subscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/Subscriber" },
+      "description": "Newsletter subscriber email list restricted to admin reads and validated creates."
     }
   }
 }

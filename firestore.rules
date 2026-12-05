@@ -144,6 +144,22 @@ service cloud.firestore {
         && data.desc is string && data.desc.size() <= 300;
     }
 
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['email', 'lang', 'source', 'createdAt'])
+        && data.keys().hasOnly(['email', 'lang', 'source', 'createdAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.lang is string
+        && data.lang in ['EN', 'TH', 'FR']
+        && data.lang.size() <= 5
+        && data.source is string
+        && data.source.size() >= 1
+        && data.source.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
       allow list: if true;
@@ -262,6 +278,16 @@ service cloud.firestore {
         && isValidKidsMission(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'icon', 'progress', 'reward', 'desc']);
       allow delete: if isAdmin() && isValidId(missionId);
+    }
+
+    match /subscribers/{subscriberId} {
+      allow get: if isAdmin() && isValidId(subscriberId);
+      allow list: if isAdmin();
+      allow create: if isValidId(subscriberId)
+        && isValidSubscriber(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(subscriberId);
     }
   }
 }

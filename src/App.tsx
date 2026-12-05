@@ -14,6 +14,7 @@ import type { CategorySlug } from './lib/i18n'
 import { useFirebase } from './components/FirebaseProvider'
 import {
   createOrderWithImpactInFirestore,
+  DEFAULT_CATEGORIES,
   DEFAULT_KIDS_BADGES,
   DEFAULT_KIDS_MISSIONS,
   DEFAULT_KIDS_QUIZZES,
@@ -22,6 +23,7 @@ import {
   fetchImpactFromFirestore,
   fetchKidsSafariFromFirestore,
   fetchProductsFromFirestore,
+  subscribeToNewsletterInFirestore,
   type CategoryRecord,
   type ImpactStats,
   type KidsBadgeRecord,
@@ -132,8 +134,10 @@ export default function App() {
   const [view, setView] = useState<View>('home')
   const [category, setCategory] = useState('all')
   const [search, setSearch] = useState('')
-  const [products, setProducts] = useState<Product[]>([])
-  const [categories, setCategories] = useState<CategoryRecord[]>([])
+  const [products, setProducts] = useState<Product[]>(() =>
+    DEFAULT_PRODUCTS.map((p) => ({ ...p, created_at: '' }))
+  )
+  const [categories, setCategories] = useState<CategoryRecord[]>(DEFAULT_CATEGORIES)
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const raw = localStorage.getItem(CART_STORAGE_KEY)
@@ -178,6 +182,8 @@ export default function App() {
   const [promptPayData, setPromptPayData] = useState<PromptPayResponse | null>(null)
   const [toasts, setToasts] = useState<string[]>([])
   const [legalTab, setLegalTab] = useState<LegalTab>('shipping')
+  const [newsletterEmail, setNewsletterEmail] = useState('')
+  const [newsletterLoading, setNewsletterLoading] = useState(false)
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(WISHLIST_IDS_KEY)
@@ -498,6 +504,44 @@ export default function App() {
       setShowPromptPay(true)
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Unable to generate PromptPay QR')
+    }
+  }
+
+  const handleNewsletterSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (newsletterLoading) return
+    const trimmed = newsletterEmail.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      toast(
+        lang === 'TH'
+          ? 'กรุณากรอกอีเมลให้ถูกต้อง'
+          : lang === 'FR'
+            ? 'Veuillez saisir une adresse e-mail valide'
+            : 'Please enter a valid email address'
+      )
+      return
+    }
+    setNewsletterLoading(true)
+    try {
+      await subscribeToNewsletterInFirestore(trimmed, lang, 'footer')
+      setNewsletterEmail('')
+      toast(
+        lang === 'TH'
+          ? 'สมัครรับข่าวสารสำเร็จ! ยินดีต้อนรับสู่ Maison Rosette'
+          : lang === 'FR'
+            ? 'Inscription confirmée ! Bienvenue chez Maison Rosette'
+            : 'Subscribed to Maison Rosette newsletter!'
+      )
+    } catch {
+      toast(
+        lang === 'TH'
+          ? 'ไม่สามารถสมัครรับข่าวสารได้ โปรดลองอีกครั้ง'
+          : lang === 'FR'
+            ? 'Échec de l’inscription, veuillez réessayer'
+            : 'Could not subscribe right now — please try again'
+      )
+    } finally {
+      setNewsletterLoading(false)
     }
   }
 
@@ -1681,6 +1725,45 @@ export default function App() {
       <footer className="mt-12 bg-[#0F3D2E] text-[#FFF8E7] relative overflow-hidden">
         <div className="absolute inset-0 opacity-5" style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23C9A86A' fill-opacity='0.4'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")` }} />
         <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-10">
+          {/* Atelier Newsletter Bar */}
+          <div className="mb-10 pb-8 border-b border-white/10 grid lg:grid-cols-[1.1fr_0.9fr] gap-6 items-center">
+            <div>
+              <div className="text-[10px] tracking-[0.18em] font-semibold text-[#C9A86A] uppercase">
+                {lang === 'TH' ? 'จดหมายข่าวเมซง โรเซตต์' : lang === 'FR' ? 'LE JOURNAL MAISON ROSETTE' : 'THE ATELIER DISPATCH'}
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-light text-[#FFF8E7] mt-1">
+                {lang === 'TH'
+                  ? 'รับสิทธิ์เข้าถึงคอลเลกชันพิเศษและรายงานการอนุรักษ์'
+                  : lang === 'FR'
+                    ? 'Accès privé aux nouvelles pièces et rapports de conservation'
+                    : 'Private previews, limited editions & conservation dispatches'}
+              </h2>
+            </div>
+            <form onSubmit={handleNewsletterSubmit} className="flex flex-col sm:flex-row gap-2.5 w-full" noValidate>
+              <label htmlFor="footer-newsletter-email" className="sr-only">
+                {lang === 'TH' ? 'อีเมลสำหรับรับข่าวสาร' : lang === 'FR' ? 'Adresse e-mail newsletter' : 'Newsletter email address'}
+              </label>
+              <input
+                id="footer-newsletter-email"
+                type="email"
+                required
+                value={newsletterEmail}
+                onChange={e => setNewsletterEmail(e.target.value)}
+                placeholder={lang === 'TH' ? 'กรอกอีเมลของคุณ...' : lang === 'FR' ? 'votre@email.com' : 'Enter your email address...'}
+                className="flex-1 bg-white/10 border border-white/20 text-white placeholder:text-white/50 rounded-full px-5 py-3 text-sm focus:outline-none focus:border-[#C9A86A] focus:ring-2 focus:ring-[#C9A86A]/30"
+              />
+              <button
+                type="submit"
+                disabled={newsletterLoading}
+                className="bg-[#C9A86A] text-[#0F3D2E] hover:bg-[#E8C99A] disabled:opacity-60 rounded-full px-6 py-3 text-xs font-bold tracking-[0.12em] uppercase transition whitespace-nowrap shrink-0 shadow-md"
+              >
+                {newsletterLoading
+                  ? lang === 'TH' ? 'กำลังบันทึก...' : lang === 'FR' ? 'Envoi...' : 'Joining...'
+                  : lang === 'TH' ? 'รับข่าวสาร' : lang === 'FR' ? "S'inscrire" : 'Subscribe'}
+              </button>
+            </form>
+          </div>
+
           <div className="grid md:grid-cols-4 gap-8">
             <div>
               <div className="flex items-center gap-3">

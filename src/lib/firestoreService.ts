@@ -803,3 +803,50 @@ export async function fetchKidsSafariFromFirestore(): Promise<{
     handleFirestoreError(error, OperationType.LIST, 'kids_quizzes');
   }
 }
+
+export interface SubscriberRecord {
+  id: string;
+  email: string;
+  lang: 'EN' | 'TH' | 'FR';
+  source: string;
+  created_at: string;
+}
+
+const SUBSCRIBER_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function subscribeToNewsletterInFirestore(
+  rawEmail: string,
+  lang: 'EN' | 'TH' | 'FR' = 'EN',
+  source = 'footer'
+): Promise<SubscriberRecord> {
+  const email = String(rawEmail || '').trim().toLowerCase().slice(0, 254);
+  if (email.length < 3 || !SUBSCRIBER_EMAIL_RE.test(email)) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  const safeLang: 'EN' | 'TH' | 'FR' = lang === 'TH' || lang === 'FR' ? lang : 'EN';
+  const safeSource = String(source || 'footer').trim().slice(0, 40) || 'footer';
+  const subscriberId = sanitizeId(
+    `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    'sub'
+  );
+  const docPath = `subscribers/${subscriberId}`;
+
+  try {
+    await setDoc(doc(db, 'subscribers', subscriberId), {
+      email,
+      lang: safeLang,
+      source: safeSource,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: subscriberId,
+      email,
+      lang: safeLang,
+      source: safeSource,
+      created_at: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}

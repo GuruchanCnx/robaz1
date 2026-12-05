@@ -1,16 +1,61 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Download, Leaf, LogIn, Package, Receipt, ShoppingBag, Truck, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  CheckCircle2,
+  Clock,
+  Download,
+  Filter,
+  Leaf,
+  LogIn,
+  MapPin,
+  Package,
+  PackageCheck,
+  Receipt,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  Truck,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { formatPrice, type CurrencyCode } from '../lib/currencies';
 import { fetchOrdersFromFirestore, type OrderRecord } from '../lib/firestoreService';
 import type { Lang } from '../lib/i18n';
 import { generateReceiptPDF } from '../lib/pdf';
 import { useFirebase } from './FirebaseProvider';
 
+export type TrackingStage = 'Processing' | 'In Transit' | 'Delivered' | 'Cancelled';
+export type OrderStatusFilter = 'ALL' | TrackingStage;
+
+export interface TrackingStep {
+  stage: 'Processing' | 'In Transit' | 'Delivered';
+  completed: boolean;
+  active: boolean;
+  detail: string;
+}
+
+export interface OrderTrackingInfo {
+  orderId: string;
+  trackingNumber: string;
+  carrier: string;
+  currentStage: TrackingStage;
+  location: string;
+  estimatedDelivery: string;
+  lastUpdated: string;
+  steps: TrackingStep[];
+}
+
 interface MyOrdersSectionProps {
   lang: Lang;
   currency: CurrencyCode;
   onBrowseMarketplace: () => void;
   toast: (msg: string) => void;
+}
+
+function deriveFallbackStage(order: OrderRecord): TrackingStage {
+  if (order.status === 'cancelled') return 'Cancelled';
+  if (order.status === 'fulfilled') return 'Delivered';
+  return 'Processing';
 }
 
 export default function MyOrdersSection({
@@ -20,8 +65,43 @@ export default function MyOrdersSection({
   toast,
 }: MyOrdersSectionProps) {
   const { user, authReady, signIn } = useFirebase();
+  const prefersReducedMotion = useReducedMotion();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [trackingMap, setTrackingMap] = useState<Record<string, OrderTrackingInfo>>({});
   const [loading, setLoading] = useState(false);
+  const [refreshingTracking, setRefreshingTracking] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const fetchTrackingStatuses = useCallback(
+    async (orderList: OrderRecord[]): Promise<Record<string, OrderTrackingInfo>> => {
+      if (!user || orderList.length === 0) return {};
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/tracking', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          orders: orderList.map((o) => ({
+            id: o.id,
+            status: o.status,
+            shipping_country: o.shipping_country,
+            created_at: o.created_at,
+          })),
+        }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to load tracking');
+      }
+      const data = (await res.json()) as {
+        trackingByOrderId?: Record<string, OrderTrackingInfo>;
+      };
+      return data.trackingByOrderId || {};
+    },
+    [user]
+  );
 
   useEffect(() => {
     if (!authReady || !user) return;
@@ -30,7 +110,16 @@ export default function MyOrdersSection({
       setLoading(true);
       try {
         const list = await fetchOrdersFromFirestore(user.uid, false);
-        if (active) setOrders(list);
+        if (!active) return;
+        setOrders(list);
+        if (list.length > 0) {
+          try {
+            const nextTracking = await fetchTrackingStatuses(list);
+            if (active) setTrackingMap(nextTracking);
+          } catch {
+            // Non-fatal: order cards still render without live telemetry
+          }
+        }
       } catch {
         if (active) toast('Could not load order history');
       } finally {
@@ -41,15 +130,89 @@ export default function MyOrdersSection({
     return () => {
       active = false;
     };
-  }, [authReady, user, toast]);
+  }, [authReady, user, toast, fetchTrackingStatuses]);
+
+  // Poll real-time tracking every 15 seconds while the user has active shipments
+  useEffect(() => {
+    if (!user || orders.length === 0) return;
+    const hasInFlight = orders.some((o) => {
+      const stage = trackingMap[o.id]?.currentStage;
+      return o.status !== 'cancelled' && stage !== 'Delivered';
+    });
+    if (!hasInFlight) return;
+
+    let active = true;
+    const timer = window.setInterval(() => {
+      void fetchTrackingStatuses(orders)
+        .then((nextTracking) => {
+          if (active) setTrackingMap(nextTracking);
+        })
+        .catch(() => {
+          // Ignore transient polling hiccup
+        });
+    }, 15000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [user, orders, trackingMap, fetchTrackingStatuses]);
+
+  const handleManualTrackingRefresh = async () => {
+    if (!user || orders.length === 0 || refreshingTracking) return;
+    setRefreshingTracking(true);
+    try {
+      const nextTracking = await fetchTrackingStatuses(orders);
+      setTrackingMap(nextTracking);
+      toast(
+        lang === 'TH'
+          ? 'อัปเดตสถานะการจัดส่งล่าสุดแล้ว'
+          : lang === 'FR'
+            ? 'Statut de livraison actualisé'
+            : 'Shipping status refreshed'
+      );
+    } catch {
+      toast('Could not refresh tracking status right now');
+    } finally {
+      setRefreshingTracking(false);
+    }
+  };
+
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((order) => {
+      const tracking = trackingMap[order.id];
+      const stage: TrackingStage = tracking?.currentStage ?? deriveFallbackStage(order);
+
+      if (statusFilter !== 'ALL' && stage !== statusFilter) {
+        return false;
+      }
+
+      if (!q) return true;
+
+      const haystack = [
+        order.id,
+        order.shipping_country,
+        order.status,
+        stage,
+        tracking?.trackingNumber || '',
+        tracking?.carrier || '',
+        ...order.items.map((item) => item.title_en),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      return haystack.includes(q);
+    });
+  }, [orders, trackingMap, statusFilter, searchQuery]);
 
   const copy = {
     EN: {
       eyebrow: 'PRIVATE CLIENT LEDGER',
       title: 'My Orders & Receipts',
-      subtitle: 'Track fulfillment status, conservation donations, and download official PDF receipts.',
+      subtitle: 'Track live shipping progress, conservation donations, and download official PDF receipts.',
       signInTitle: 'Sign in to view your orders',
-      signInDesc: 'Use Google Sign-In to securely access your Rosette Bazaar order history and PDF receipts.',
+      signInDesc: 'Use Google Sign-In to securely access your Rosette Bazaar order history and live shipment tracking.',
       signInBtn: 'Sign in with Google',
       emptyTitle: 'No orders yet',
       emptyDesc: 'Once you complete checkout, your order details and 3% Leopard Fund impact receipt will appear here.',
@@ -57,13 +220,29 @@ export default function MyOrdersSection({
       downloadPdf: 'Download PDF',
       donation: 'Leopard Fund (3%)',
       total: 'Total Paid',
+      refresh: 'Refresh Tracking',
+      shippingProgress: 'Live Shipment Progress',
+      etaLabel: 'Estimated Arrival',
+      searchPlaceholder: 'Search order ID, product, country, or tracking #…',
+      filterLabel: 'Status',
+      allStatuses: 'All Statuses',
+      showingCount: (shown: number, total: number) => `Showing ${shown} of ${total} orders`,
+      noMatchTitle: 'No orders match your filter',
+      noMatchDesc: 'Try adjusting the shipping status filter or clearing your search term.',
+      resetFilters: 'Reset Filters',
+      stageLabels: {
+        Processing: 'Processing',
+        'In Transit': 'In Transit',
+        Delivered: 'Delivered',
+        Cancelled: 'Cancelled',
+      },
     },
     TH: {
       eyebrow: 'ประวัติการสั่งซื้อส่วนตัว',
       title: 'คำสั่งซื้อและใบเสร็จของฉัน',
-      subtitle: 'ติดตามสถานะการจัดส่ง ยอดบริจาคเพื่อการอนุรักษ์ และดาวน์โหลดใบเสร็จ PDF',
+      subtitle: 'ติดตามสถานะการจัดส่งแบบเรียลไทม์ ยอดบริจาคเพื่อการอนุรักษ์ และดาวน์โหลดใบเสร็จ PDF',
       signInTitle: 'เข้าสู่ระบบเพื่อดูคำสั่งซื้อของคุณ',
-      signInDesc: 'เข้าสู่ระบบด้วย Google เพื่อดูประวัติการสั่งซื้อและดาวน์โหลดใบเสร็จอย่างปลอดภัย',
+      signInDesc: 'เข้าสู่ระบบด้วย Google เพื่อดูประวัติการสั่งซื้อและสถานะการจัดส่งแบบเรียลไทม์อย่างปลอดภัย',
       signInBtn: 'เข้าสู่ระบบด้วย Google',
       emptyTitle: 'ยังไม่มีคำสั่งซื้อ',
       emptyDesc: 'เมื่อสั่งซื้อเสร็จสิ้น รายละเอียดและใบรับรองการบริจาค 3% จะแสดงที่นี่',
@@ -71,13 +250,29 @@ export default function MyOrdersSection({
       downloadPdf: 'ดาวน์โหลด PDF',
       donation: 'กองทุนเสือดาว (3%)',
       total: 'ยอดชำระรวม',
+      refresh: 'อัปเดตสถานะจัดส่ง',
+      shippingProgress: 'ความคืบหน้าการจัดส่ง',
+      etaLabel: 'กำหนดถึงโดยประมาณ',
+      searchPlaceholder: 'ค้นหารหัสคำสั่งซื้อ สินค้า ประเทศ หรือเลขพัสดุ…',
+      filterLabel: 'สถานะ',
+      allStatuses: 'ทุกสถานะ',
+      showingCount: (shown: number, total: number) => `แสดง ${shown} จาก ${total} คำสั่งซื้อ`,
+      noMatchTitle: 'ไม่พบคำสั่งซื้อที่ตรงกับตัวกรอง',
+      noMatchDesc: 'ลองเปลี่ยนตัวกรองสถานะหรือล้างคำค้นหา',
+      resetFilters: 'ล้างตัวกรอง',
+      stageLabels: {
+        Processing: 'กำลังเตรียมจัดส่ง',
+        'In Transit': 'อยู่ระหว่างขนส่ง',
+        Delivered: 'จัดส่งสำเร็จ',
+        Cancelled: 'ยกเลิกแล้ว',
+      },
     },
     FR: {
       eyebrow: 'SUIVI CLIENT PRIVÉ',
       title: 'Mes Commandes & Reçus',
-      subtitle: 'Suivez l’expédition, vos dons de conservation et téléchargez vos reçus PDF officiels.',
+      subtitle: 'Suivez l’expédition en temps réel, vos dons de conservation et téléchargez vos reçus PDF officiels.',
       signInTitle: 'Connectez-vous pour voir vos commandes',
-      signInDesc: 'Connectez-vous avec Google pour accéder en toute sécurité à vos commandes et reçus PDF.',
+      signInDesc: 'Connectez-vous avec Google pour accéder en toute sécurité à vos commandes et au suivi d’expédition.',
       signInBtn: 'Se connecter avec Google',
       emptyTitle: 'Aucune commande pour le moment',
       emptyDesc: 'Après votre paiement, vos commandes et votre reçu de don de 3 % apparaîtront ici.',
@@ -85,6 +280,22 @@ export default function MyOrdersSection({
       downloadPdf: 'Télécharger PDF',
       donation: 'Fonds Léopard (3%)',
       total: 'Total Payé',
+      refresh: 'Actualiser le suivi',
+      shippingProgress: 'Suivi de livraison en direct',
+      etaLabel: 'Arrivée estimée',
+      searchPlaceholder: 'Rechercher par commande, article, pays ou suivi…',
+      filterLabel: 'Statut',
+      allStatuses: 'Tous les statuts',
+      showingCount: (shown: number, total: number) => `${shown} sur ${total} commandes`,
+      noMatchTitle: 'Aucune commande correspondante',
+      noMatchDesc: 'Modifiez le filtre de statut ou réinitialisez la recherche.',
+      resetFilters: 'Réinitialiser',
+      stageLabels: {
+        Processing: 'En préparation',
+        'In Transit': 'En transit',
+        Delivered: 'Livré',
+        Cancelled: 'Annulé',
+      },
     },
   }[lang];
 
@@ -101,14 +312,42 @@ export default function MyOrdersSection({
     }
   };
 
+  const stepIcon = (stage: TrackingStep['stage']) => {
+    if (stage === 'Processing') return Package;
+    if (stage === 'In Transit') return Truck;
+    return PackageCheck;
+  };
+
+  const stageProgressRatio = (stage: TrackingStage) => {
+    if (stage === 'Delivered') return 1;
+    if (stage === 'In Transit') return 0.66;
+    if (stage === 'Processing') return 0.33;
+    return 0;
+  };
+
+  const hasActiveFilters = statusFilter !== 'ALL' || searchQuery.trim().length > 0;
+
   return (
     <section aria-labelledby="orders-heading" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-      <div className="pb-6 border-b border-[#C9A86A]/20">
-        <p className="text-[11px] font-semibold tracking-[0.18em] text-[#8B7355] uppercase">{copy.eyebrow}</p>
-        <h1 id="orders-heading" className="font-display text-3xl sm:text-4xl font-medium text-[#0F3D2E] mt-1">
-          {copy.title}
-        </h1>
-        <p className="text-sm text-[#8B7355] mt-1.5 max-w-2xl">{copy.subtitle}</p>
+      <div className="pb-6 border-b border-[#C9A86A]/20 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-semibold tracking-[0.18em] text-[#8B7355] uppercase">{copy.eyebrow}</p>
+          <h1 id="orders-heading" className="font-display text-3xl sm:text-4xl font-medium text-[#0F3D2E] mt-1">
+            {copy.title}
+          </h1>
+          <p className="text-sm text-[#8B7355] mt-1.5 max-w-2xl">{copy.subtitle}</p>
+        </div>
+        {user && orders.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void handleManualTrackingRefresh()}
+            disabled={refreshingTracking}
+            className="self-start sm:self-auto bg-white border border-[#C9A86A]/35 text-[#0F3D2E] hover:bg-[#FFF8E8] disabled:opacity-60 rounded-full px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 transition whitespace-nowrap shrink-0"
+          >
+            <RefreshCw size={13} className={refreshingTracking ? 'animate-spin text-[#C9A86A]' : 'text-[#C9A86A]'} />
+            {copy.refresh}
+          </button>
+        )}
       </div>
 
       {!user ? (
@@ -144,61 +383,270 @@ export default function MyOrdersSection({
           </button>
         </div>
       ) : (
-        <div className="space-y-4 mt-8">
-          {orders.map((order) => {
-            const st = statusBadge(order.status);
-            const StatusIcon = st.icon;
-            return (
-              <article key={order.id} className="bg-white rounded-[20px] border border-[#C9A86A]/20 p-5 sm:p-6 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#C9A86A]/10">
-                  <div>
-                    <div className="text-xs font-semibold tracking-wider text-[#8B7355] tabular-nums">
-                      #{order.id.slice(0, 12)} • {new Date(order.created_at).toLocaleDateString()}
-                    </div>
-                    <div className="text-sm font-semibold text-[#0F3D2E] mt-0.5">
-                      {order.shipping_country} • {order.payment_method === 'promptpay' ? 'PromptPay QR' : 'Shopify Checkout'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border ${st.cls}`}>
-                      <StatusIcon size={13} /> {st.label}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void generateReceiptPDF(order, lang)}
-                      className="bg-[#0F3D2E] text-white hover:bg-[#1A5C45] rounded-full px-4 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 transition"
-                    >
-                      <Download size={13} /> {copy.downloadPdf}
-                    </button>
-                  </div>
-                </div>
+        <>
+          {/* Filter & Search Toolbar */}
+          <div className="mt-6 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/80 rounded-2xl border border-[#C9A86A]/20 p-3 sm:p-4">
+            <div className="relative flex-1">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8B7355] pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={copy.searchPlaceholder}
+                aria-label={copy.searchPlaceholder}
+                className="w-full bg-[#FFFBF0] border border-[#C9A86A]/25 rounded-full pl-9 pr-9 py-2 text-xs sm:text-sm text-[#0F3D2E] placeholder:text-[#8B7355]/70 focus:outline-none focus:border-[#0F3D2E] transition"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8B7355] hover:text-[#0F3D2E] transition"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
 
-                <div className="mt-4 space-y-2">
-                  {order.items.map((item, idx) => (
-                    <div key={`${order.id}-${idx}`} className="flex items-center justify-between text-sm">
-                      <div className="text-[#0F3D2E]">
-                        <span className="font-medium">{item.title_en}</span>
-                        <span className="text-xs text-[#8B7355] ml-2">× {item.quantity}</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-[#8B7355] font-medium">
+                <Filter size={13} className="text-[#C9A86A]" />
+                <span>{copy.filterLabel}:</span>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as OrderStatusFilter)}
+                  aria-label={copy.filterLabel}
+                  className="bg-[#FFFBF0] border border-[#C9A86A]/30 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0F3D2E] focus:outline-none focus:border-[#0F3D2E] transition cursor-pointer"
+                >
+                  <option value="ALL">{copy.allStatuses}</option>
+                  <option value="Processing">{copy.stageLabels.Processing}</option>
+                  <option value="In Transit">{copy.stageLabels['In Transit']}</option>
+                  <option value="Delivered">{copy.stageLabels.Delivered}</option>
+                  <option value="Cancelled">{copy.stageLabels.Cancelled}</option>
+                </select>
+              </label>
+
+              <span className="text-xs text-[#8B7355] tabular-nums whitespace-nowrap">
+                {copy.showingCount(filteredOrders.length, orders.length)}
+              </span>
+            </div>
+          </div>
+
+          {filteredOrders.length === 0 ? (
+            <div className="glass-card rounded-[24px] p-10 text-center mt-6 max-w-lg mx-auto">
+              <h2 className="font-display text-2xl font-medium text-[#0F3D2E]">{copy.noMatchTitle}</h2>
+              <p className="text-sm text-[#8B7355] mt-2 leading-6">{copy.noMatchDesc}</p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('ALL');
+                    setSearchQuery('');
+                  }}
+                  className="mt-5 bg-[#0F3D2E] text-white rounded-full px-5 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] transition"
+                >
+                  {copy.resetFilters}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-5 mt-6">
+              {filteredOrders.map((order) => {
+                const st = statusBadge(order.status);
+                const StatusIcon = st.icon;
+                const tracking = trackingMap[order.id];
+
+                return (
+                  <article key={order.id} className="bg-white rounded-[20px] border border-[#C9A86A]/20 p-5 sm:p-6 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#C9A86A]/10">
+                      <div>
+                        <div className="text-xs font-semibold tracking-wider text-[#8B7355] tabular-nums">
+                          #{order.id.slice(0, 12)} • {new Date(order.created_at).toLocaleDateString()}
+                        </div>
+                        <div className="text-sm font-semibold text-[#0F3D2E] mt-0.5">
+                          {order.shipping_country} • {order.payment_method === 'promptpay' ? 'PromptPay QR' : 'Shopify Checkout'}
+                        </div>
                       </div>
-                      <span className="font-medium tabular-nums">
-                        {formatPrice(item.price_thb * item.quantity, currency)}
+                      <div className="flex items-center gap-2">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border ${st.cls}`}>
+                          <StatusIcon size={13} /> {st.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void generateReceiptPDF(order, lang)}
+                          className="bg-[#0F3D2E] text-white hover:bg-[#1A5C45] rounded-full px-4 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                        >
+                          <Download size={13} /> {copy.downloadPdf}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Live Shipping Tracking Steps */}
+                    {tracking && (
+                      <div className="mt-4 rounded-2xl bg-[#FFFBF0] border border-[#C9A86A]/20 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 font-semibold text-[#0F3D2E]">
+                            <Truck size={14} className="text-[#C9A86A]" />
+                            <span>{copy.shippingProgress}:</span>
+                            <AnimatePresence mode="wait" initial={false}>
+                              <motion.span
+                                key={tracking.currentStage}
+                                initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={prefersReducedMotion ? undefined : { opacity: 0, y: 4 }}
+                                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                                className="text-emerald-700 inline-block"
+                              >
+                                {copy.stageLabels[tracking.currentStage]}
+                              </motion.span>
+                            </AnimatePresence>
+                          </div>
+                          <div className="text-[11px] text-[#8B7355] tabular-nums">
+                            {tracking.carrier} • {tracking.trackingNumber}
+                          </div>
+                        </div>
+
+                        {tracking.currentStage === 'Cancelled' ? (
+                          <div className="mt-3 text-xs text-red-700 flex items-center gap-2">
+                            <XCircle size={14} /> {tracking.location} — Dispatch halted
+                          </div>
+                        ) : (
+                          <>
+                            {/* Smooth animated progress track */}
+                            <div className="mt-3 h-1.5 w-full rounded-full bg-[#C9A86A]/15 overflow-hidden">
+                              <motion.div
+                                className="h-full w-full rounded-full bg-gradient-to-r from-[#0F3D2E] via-[#1A5C45] to-[#C9A86A] origin-left"
+                                initial={prefersReducedMotion ? false : { scaleX: 0 }}
+                                animate={{ scaleX: stageProgressRatio(tracking.currentStage) }}
+                                transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                              />
+                            </div>
+
+                            <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              {tracking.steps.map((step, idx) => {
+                                const StepIcon = stepIcon(step.stage);
+                                const isDone = step.completed;
+                                const isCurrent = step.active;
+                                return (
+                                  <motion.div
+                                    key={step.stage}
+                                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                                    animate={{
+                                      opacity: isDone || isCurrent ? 1 : 0.65,
+                                      y: 0,
+                                      scale: isCurrent ? 1.01 : 1,
+                                    }}
+                                    transition={{
+                                      duration: 0.3,
+                                      delay: prefersReducedMotion ? 0 : idx * 0.05,
+                                      ease: [0.16, 1, 0.3, 1],
+                                    }}
+                                    className={`rounded-xl p-3 border transition-colors duration-300 ${
+                                      isCurrent
+                                        ? 'bg-white border-[#0F3D2E] shadow-sm'
+                                        : isDone
+                                          ? 'bg-emerald-50/70 border-emerald-200'
+                                          : 'bg-white/60 border-[#C9A86A]/15'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2">
+                                        <span
+                                          className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold transition-colors duration-300 ${
+                                            isCurrent
+                                              ? 'bg-[#0F3D2E] text-[#C9A86A]'
+                                              : isDone
+                                                ? 'bg-emerald-600 text-white'
+                                                : 'bg-[#FFF8E8] text-[#8B7355] border border-[#C9A86A]/25'
+                                          }`}
+                                        >
+                                          <StepIcon size={12} />
+                                        </span>
+                                        <span className="text-xs font-semibold text-[#0F3D2E]">
+                                          {idx + 1}. {copy.stageLabels[step.stage]}
+                                        </span>
+                                      </div>
+                                      <AnimatePresence mode="wait" initial={false}>
+                                        {isDone ? (
+                                          <motion.span
+                                            key="done"
+                                            initial={prefersReducedMotion ? false : { scale: 0.6, opacity: 0 }}
+                                            animate={{ scale: 1, opacity: 1 }}
+                                            exit={prefersReducedMotion ? undefined : { scale: 0.6, opacity: 0 }}
+                                            transition={{ duration: 0.2 }}
+                                            className="shrink-0"
+                                          >
+                                            <CheckCircle2 size={14} className="text-emerald-600" />
+                                          </motion.span>
+                                        ) : isCurrent ? (
+                                          <motion.span
+                                            key="active"
+                                            initial={prefersReducedMotion ? false : { opacity: 0 }}
+                                            animate={{ opacity: 1 }}
+                                            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+                                            className="shrink-0 text-[10px] font-semibold text-[#C9A86A]"
+                                          >
+                                            Active
+                                          </motion.span>
+                                        ) : null}
+                                      </AnimatePresence>
+                                    </div>
+                                    <p className="text-[11px] text-[#8B7355] mt-1.5 leading-4">{step.detail}</p>
+                                  </motion.div>
+                                );
+                              })}
+                            </div>
+
+                            <div className="mt-3 pt-2.5 border-t border-[#C9A86A]/15 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8B7355]">
+                              <AnimatePresence mode="wait" initial={false}>
+                                <motion.span
+                                  key={tracking.location}
+                                  initial={prefersReducedMotion ? false : { opacity: 0, x: -4 }}
+                                  animate={{ opacity: 1, x: 0 }}
+                                  exit={prefersReducedMotion ? undefined : { opacity: 0, x: 4 }}
+                                  transition={{ duration: 0.2 }}
+                                  className="inline-flex items-center gap-1.5"
+                                >
+                                  <MapPin size={12} className="text-[#C9A86A]" /> {tracking.location}
+                                </motion.span>
+                              </AnimatePresence>
+                              <span className="font-medium text-[#0F3D2E]">
+                                {copy.etaLabel}: {tracking.estimatedDelivery}
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="mt-4 space-y-2">
+                      {order.items.map((item, idx) => (
+                        <div key={`${order.id}-${idx}`} className="flex items-center justify-between text-sm">
+                          <div className="text-[#0F3D2E]">
+                            <span className="font-medium">{item.title_en}</span>
+                            <span className="text-xs text-[#8B7355] ml-2">× {item.quantity}</span>
+                          </div>
+                          <span className="font-medium tabular-nums">
+                            {formatPrice(item.price_thb * item.quantity, currency)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-[#C9A86A]/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                        <Leaf size={13} /> {copy.donation}: {formatPrice(order.donation_thb, currency)}
+                      </span>
+                      <span className="text-sm font-bold text-[#0F3D2E] tabular-nums">
+                        {copy.total}: {formatPrice(order.total_thb, currency)}
                       </span>
                     </div>
-                  ))}
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-[#C9A86A]/10 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
-                    <Leaf size={13} /> {copy.donation}: {formatPrice(order.donation_thb, currency)}
-                  </span>
-                  <span className="text-sm font-bold text-[#0F3D2E] tabular-nums">
-                    {copy.total}: {formatPrice(order.total_thb, currency)}
-                  </span>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </section>
   );
