@@ -9,6 +9,7 @@
 5. **Admin Verification**: `isAdmin()` requires `request.auth != null && request.auth.token.email_verified == true` and either the bootstrapped runtime admin email (`banheruka@gmail.com`) or an existing `/admins/{uid}` document.
 6. **Strict Schema & ID Hardening**: All document IDs match `^[a-zA-Z0-9_-]{1,128}$`, every string enforces `.size()` bounds, arrays enforce `.size() <= MAX` bounds, and `keys().hasAll(...)` + `keys().hasOnly(...)` block shadow/ghost fields.
 7. **Newsletter Subscriber PII Isolation**: `/subscribers/{subscriberId}` allows validated email creates (`email` format + `createdAt == request.time`), forbids client updates, and restricts `get`/`list`/`delete` strictly to verified admins.
+8. **Verified Order Reviews & Non-PII Guarantees**: `/reviews/{reviewId}` requires a verified signed-in user whose `uid` matches both `incoming().userId` and the owning parent `orders/{orderId}` document via `get()`. Reviews contain zero PII (`authorName` display label only, no email), enforce `1..5` integer ratings, `<= 1000` char comments, server timestamps, and restrict updates/deletes to the owner or admin.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 
@@ -28,3 +29,5 @@
 | 12 | `admins/attackerUid` | Self-privilege escalation `create` by non-admin user | `PERMISSION_DENIED` |
 | 13 | `subscribers` | Non-admin `list` or `get` attempting to harvest subscriber emails | `PERMISSION_DENIED` |
 | 14 | `subscribers/sub1` | Malformed email or shadow field injection on newsletter signup | `PERMISSION_DENIED` |
+| 15 | `reviews/rev1` | Spoofing a review for another user's `orderId` or rating outside `1..5` | `PERMISSION_DENIED` |
+| 16 | `reviews/rev1` | Non-owner `update` or `delete` of another customer's review | `PERMISSION_DENIED` |

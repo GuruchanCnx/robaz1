@@ -331,6 +331,59 @@
         }
       },
       "required": ["email", "lang", "source", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified customer rating and review linked to an order.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "productTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "rating": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["EN", "TH", "FR", "JA", "ZH", "KO", "ES", "DE", "IT", "PT", "AR", "HI"],
+          "maxLength": 5
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderId", "userId", "authorName", "productTitle", "rating", "comment", "lang", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -369,6 +422,10 @@
     "/subscribers/{subscriberId}": {
       "schema": { "$ref": "#/entities/Subscriber" },
       "description": "Newsletter subscriber email list restricted to admin reads and validated creates."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified order reviews written by order owners and stored without customer email PII."
     }
   }
 }

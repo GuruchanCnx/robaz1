@@ -261,30 +261,30 @@ export default function WishlistSection({
     <section aria-labelledby="wishlist-heading" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-[#C9A86A]/20">
         <div>
-          <p className="text-[11px] font-semibold tracking-[0.18em] text-[#8B7355] uppercase">{copy.eyebrow}</p>
-          <h1 id="wishlist-heading" className="font-display text-3xl sm:text-4xl font-medium text-[#0F3D2E] mt-1">
+          <p className="text-[11px] font-semibold tracking-[0.18em] text-[#8B7355] dark:text-[#D4B98A] uppercase">{copy.eyebrow}</p>
+          <h1 id="wishlist-heading" className="font-display text-3xl sm:text-4xl font-medium text-[#0F3D2E] dark:text-[#FFF8E7] mt-1">
             {copy.title}
           </h1>
-          <p className="text-sm text-[#8B7355] mt-1.5 max-w-2xl">{copy.subtitle}</p>
+          <p className="text-sm text-[#8B7355] dark:text-[#D4B98A] mt-1.5 max-w-2xl">{copy.subtitle}</p>
         </div>
 
         {items.length > 0 && (
           <div className="flex flex-wrap items-center gap-3">
             <div className="liquid-glass rounded-2xl px-4 py-2.5 text-xs">
-              <span className="text-[#8B7355]">{copy.savedCount(items.length)} • {copy.totalValue}: </span>
-              <span className="font-semibold text-[#0F3D2E] tabular-nums">{formatPrice(totalTHB, currency)}</span>
+              <span className="text-[#8B7355] dark:text-[#D4B98A]">{copy.savedCount(items.length)} • {copy.totalValue}: </span>
+              <span className="font-semibold text-[#0F3D2E] dark:text-[#FFF8E7] tabular-nums">{formatPrice(totalTHB, currency)}</span>
             </div>
             <button
               type="button"
               onClick={onAddAllToBag}
-              className="liquid-pill bg-[#0F3D2E] text-white rounded-full px-5 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] transition shadow-md flex items-center gap-2 whitespace-nowrap shrink-0"
+              className="liquid-pill bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full px-5 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] transition shadow-md flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <ShoppingBag size={14} /> {copy.addAll}
             </button>
             <button
               type="button"
               onClick={onClearWishlist}
-              className="liquid-pill bg-white border border-[#C9A86A]/25 text-[#0F3D2E]/80 hover:text-red-700 hover:border-red-200 rounded-full px-4 py-2.5 text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="liquid-pill bg-white dark:bg-[#103024] border border-[#C9A86A]/25 text-[#0F3D2E]/80 dark:text-[#FFF8E7]/85 hover:text-red-700 dark:hover:text-red-300 hover:border-red-200 dark:hover:border-red-500/40 rounded-full px-4 py-2.5 text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Trash2 size={13} /> {copy.clearAll}
             </button>
@@ -294,15 +294,15 @@ export default function WishlistSection({
 
       {items.length === 0 ? (
         <div className="glass-card rounded-[24px] p-10 sm:p-16 text-center mt-8 max-w-2xl mx-auto">
-          <div className="w-16 h-16 rounded-full bg-[#FFF8E8] border border-[#C9A86A]/25 flex items-center justify-center mx-auto">
+          <div className="w-16 h-16 rounded-full bg-[#FFF8E8] dark:bg-[#133628] border border-[#C9A86A]/25 flex items-center justify-center mx-auto">
             <Heart size={26} className="text-[#C9A86A]" />
           </div>
-          <h2 className="font-display text-2xl font-medium text-[#0F3D2E] mt-5">{copy.emptyTitle}</h2>
-          <p className="text-sm text-[#8B7355] mt-2 leading-6">{copy.emptyDesc}</p>
+          <h2 className="font-display text-2xl font-medium text-[#0F3D2E] dark:text-[#FFF8E7] mt-5">{copy.emptyTitle}</h2>
+          <p className="text-sm text-[#8B7355] dark:text-[#D4B98A] mt-2 leading-6">{copy.emptyDesc}</p>
           <button
             type="button"
             onClick={onBrowseMarketplace}
-            className="liquid-pill mt-6 bg-[#0F3D2E] text-white rounded-full px-7 py-3 text-sm font-semibold hover:bg-[#1A5C45] transition shadow-md inline-flex items-center gap-2 whitespace-nowrap"
+            className="liquid-pill mt-6 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full px-7 py-3 text-sm font-semibold hover:bg-[#1A5C45] transition shadow-md inline-flex items-center gap-2 whitespace-nowrap"
           >
             {copy.browse} <ArrowRight size={15} />
           </button>
@@ -314,11 +314,11 @@ export default function WishlistSection({
               key={product.id}
               className="group glass-card rounded-[22px] overflow-hidden hover:border-[#C9A86A]/35 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col"
             >
-              <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8]">
+              <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8] dark:bg-[#0B2219]">
                 <button
                   type="button"
                   onClick={() => onSelectProduct(product)}
-                  className="block w-full h-full text-left"
+                  className="block w-full h-full text-start"
                   aria-label={`${copy.view} ${titleFor(product)}`}
                 >
                   <img
@@ -337,32 +337,32 @@ export default function WishlistSection({
                   onClick={() => onRemove(product)}
                   aria-label={`${copy.remove}: ${titleFor(product)}`}
                   aria-pressed={true}
-                  className="liquid-pill absolute top-3 right-3 z-10 w-10 h-10 rounded-full bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40 shadow-md flex items-center justify-center hover:bg-[#1A5C45] transition"
+                  className="liquid-pill absolute top-3 end-3 z-10 w-10 h-10 rounded-full bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40 shadow-md flex items-center justify-center hover:bg-[#1A5C45] transition"
                 >
                   <Heart size={16} fill="#C9A86A" className="text-[#C9A86A]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onSelectProduct(product)}
-                  className="liquid-glass absolute bottom-3 left-3 z-10 text-[#0F3D2E] text-[11px] font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5 hover:bg-white transition"
+                  className="liquid-glass absolute bottom-3 start-3 z-10 text-[#0F3D2E] dark:text-[#FFF8E7] text-[11px] font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5 hover:bg-white dark:hover:bg-[#154030] transition"
                 >
                   <Eye size={12} /> {copy.view}
                 </button>
               </div>
 
               <div className="p-4 flex flex-col flex-1">
-                <div className="text-[11px] uppercase tracking-[0.12em] text-[#8B7355] font-medium">
+                <div className="text-[11px] uppercase tracking-[0.12em] text-[#8B7355] dark:text-[#D4B98A] font-medium">
                   {product.origin} • {product.category}
                 </div>
-                <h2 className="font-semibold text-[15px] text-[#0F3D2E] leading-snug mt-1.5 line-clamp-2 min-h-[42px]">
+                <h2 className="font-semibold text-[15px] text-[#0F3D2E] dark:text-[#FFF8E7] leading-snug mt-1.5 line-clamp-2 min-h-[42px]">
                   {titleFor(product)}
                 </h2>
-                <div className="flex items-center justify-between mt-auto pt-3 border-t border-[#C9A86A]/10 gap-2">
+                <div className="flex items-center justify-between mt-auto pt-3 border-t border-[#C9A86A]/15 gap-2">
                   <div>
-                    <div className="font-semibold text-[15px] text-[#0F3D2E] tabular-nums">
+                    <div className="font-semibold text-[15px] text-[#0F3D2E] dark:text-[#FFF8E7] tabular-nums">
                       {formatPrice(product.price_thb, currency)}
                     </div>
-                    <div className="text-[11px] text-emerald-700 font-medium flex items-center gap-1 mt-0.5">
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium flex items-center gap-1 mt-0.5">
                       <Leaf size={10} /> {copy.impact}
                     </div>
                   </div>
@@ -370,7 +370,7 @@ export default function WishlistSection({
                     type="button"
                     onClick={() => onAddToBag(product)}
                     disabled={product.stock === 0}
-                    className="liquid-pill bg-[#0F3D2E] text-white rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+                    className="liquid-pill bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
                   >
                     <ShoppingBag size={14} /> {product.stock === 0 ? copy.soldOut : copy.addToBag}
                   </button>

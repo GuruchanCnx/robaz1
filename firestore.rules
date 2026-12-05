@@ -160,6 +160,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'orderId', 'userId', 'authorName', 'productTitle',
+          'rating', 'comment', 'lang', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'userId', 'authorName', 'productTitle',
+          'rating', 'comment', 'lang', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId)
+        && isValidId(data.userId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.productTitle is string
+        && data.productTitle.size() >= 1
+        && data.productTitle.size() <= 200
+        && data.rating is int
+        && data.rating >= 1
+        && data.rating <= 5
+        && data.comment is string
+        && data.comment.size() >= 1
+        && data.comment.size() <= 1000
+        && data.lang is string
+        && data.lang in ['EN', 'TH', 'FR', 'JA', 'ZH', 'KO', 'ES', 'DE', 'IT', 'PT', 'AR', 'HI']
+        && data.lang.size() <= 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
       allow list: if true;
@@ -288,6 +318,29 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(subscriberId);
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && (isAdmin() || existing().userId == request.auth.uid)
+        && incoming().userId == existing().userId
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'lang', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(reviewId) && (isAdmin() || existing().userId == request.auth.uid);
     }
   }
 }

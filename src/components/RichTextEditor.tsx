@@ -95,19 +95,19 @@ export default function RichTextEditor({
     }
   }
 
-  const btn = 'w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#FFFBF0] border border-transparent hover:border-[#C9A86A]/20 transition text-[#0F3D2E]'
+  const btn = 'w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#FFFBF0] dark:hover:bg-[#173F30] border border-transparent hover:border-[#C9A86A]/25 transition text-[#0F3D2E] dark:text-[#FFF8E7]'
 
   return (
-    <div className="border border-[#C9A86A]/20 rounded-2xl overflow-hidden bg-white">
-      <div className="flex flex-wrap items-center gap-1 p-2 bg-[#FFFBF0] border-b border-[#C9A86A]/15">
+    <div className="border border-[#C9A86A]/25 rounded-2xl overflow-hidden bg-white dark:bg-[#0D281E] text-[#0F3D2E] dark:text-[#FFF8E7]">
+      <div className="flex flex-wrap items-center gap-1 p-2 bg-[#FFFBF0] dark:bg-[#0A1F17] border-b border-[#C9A86A]/20">
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('bold') }} className={btn} aria-label="Bold"><Bold size={14} /></button>
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('italic') }} className={btn} aria-label="Italic"><Italic size={14} /></button>
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('underline') }} className={btn} aria-label="Underline"><Underline size={14} /></button>
-        <span className="w-px h-6 bg-[#C9A86A]/20 mx-1" />
+        <span className="w-px h-6 bg-[#C9A86A]/25 mx-1" />
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('formatBlock', '<h2>') }} className={btn} aria-label="Heading 1"><Heading1 size={14} /></button>
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('formatBlock', '<h3>') }} className={btn} aria-label="Heading 2"><Heading2 size={14} /></button>
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('formatBlock', '<blockquote>') }} className={btn} aria-label="Quote"><Quote size={14} /></button>
-        <span className="w-px h-6 bg-[#C9A86A]/20 mx-1" />
+        <span className="w-px h-6 bg-[#C9A86A]/25 mx-1" />
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('insertUnorderedList') }} className={btn} aria-label="Bullet list"><List size={14} /></button>
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('insertOrderedList') }} className={btn} aria-label="Ordered list"><ListOrdered size={14} /></button>
         <button type="button" onClick={() => setShowLinkInput(v => !v)} className={btn} aria-label="Link"><Link2 size={14} /></button>
@@ -116,37 +116,37 @@ export default function RichTextEditor({
         </button>
         <button type="button" onMouseDown={e => { e.preventDefault(); exec('undo') }} className={btn} aria-label="Undo"><Undo2 size={14} /></button>
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={handleImage} />
-        <span className="ml-auto text-[10px] tracking-widest font-semibold text-[#8B7355] hidden sm:block">RICH TEXT • PHOTO UPLOAD ENABLED</span>
+        <span className="ml-auto text-[10px] tracking-widest font-semibold text-[#8B7355] dark:text-[#D4B98A] hidden sm:block">RICH TEXT • PHOTO UPLOAD ENABLED</span>
       </div>
 
       {showLinkInput && (
-        <div className="flex items-center gap-2 px-3 py-2 bg-[#FFF8E8] border-b border-[#C9A86A]/15">
+        <div className="flex items-center gap-2 px-3 py-2 bg-[#FFF8E8] dark:bg-[#113326] border-b border-[#C9A86A]/20">
           <input
             type="url"
             value={linkUrl}
             onChange={e => setLinkUrl(e.target.value)}
             placeholder="https://..."
-            className="flex-1 bg-white border border-[#C9A86A]/25 rounded-full px-3 py-1.5 text-xs focus:outline-none"
+            className="flex-1 bg-white dark:bg-[#0D281E] text-[#0F3D2E] dark:text-[#FFF8E7] border border-[#C9A86A]/30 rounded-full px-3 py-1.5 text-xs focus:outline-none"
           />
           <button type="button" onClick={applyLink} className="w-7 h-7 rounded-full bg-[#0F3D2E] text-white flex items-center justify-center" aria-label="Apply link"><Check size={12} /></button>
-          <button type="button" onClick={() => setShowLinkInput(false)} className="w-7 h-7 rounded-full bg-white border border-[#C9A86A]/25 flex items-center justify-center" aria-label="Cancel link"><X size={12} /></button>
+          <button type="button" onClick={() => setShowLinkInput(false)} className="w-7 h-7 rounded-full bg-white dark:bg-[#154030] border border-[#C9A86A]/30 text-[#0F3D2E] dark:text-[#FFF8E7] flex items-center justify-center" aria-label="Cancel link"><X size={12} /></button>
         </div>
       )}
 
       {uploadError && (
-        <div className="px-3 py-1.5 bg-red-50 border-b border-red-200 text-[11px] text-red-700">{uploadError}</div>
+        <div className="px-3 py-1.5 bg-red-50 dark:bg-red-950/50 border-b border-red-200 dark:border-red-500/40 text-[11px] text-red-700 dark:text-red-300">{uploadError}</div>
       )}
 
       <div
         ref={editorRef}
         contentEditable
         onInput={emitCleaned}
-        className="min-h-[160px] p-4 text-sm leading-6 focus:outline-none prose prose-sm max-w-none [&_img]:rounded-xl [&_img]:my-3 [&_img]:max-h-64 [&_img]:object-cover [&_h2]:font-display [&_h2]:text-lg [&_h2]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:border-[#C9A86A] [&_blockquote]:pl-3 [&_blockquote]:italic [&_a]:text-[#0F3D2E] [&_a]:underline"
+        className="min-h-[160px] p-4 text-sm leading-6 focus:outline-none prose prose-sm dark:prose-invert max-w-none [&_img]:rounded-xl [&_img]:my-3 [&_img]:max-h-64 [&_img]:object-cover [&_h2]:font-display [&_h2]:text-lg [&_h2]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:border-[#C9A86A] [&_blockquote]:pl-3 [&_blockquote]:italic [&_a]:text-[#0F3D2E] dark:[&_a]:text-[#E8C99A] [&_a]:underline"
         aria-label="Rich text editor"
         style={{ minHeight: 160 }}
       />
-      <div className="px-3 py-2 bg-[#FFFBF0]/60 border-t border-[#C9A86A]/10 text-[11px] text-[#8B7355] flex items-center gap-2">
-        <ImageIcon size={12} className="text-[#C9A86A]" /> Click <span className="font-semibold text-[#0F3D2E]">image icon</span> to upload photos — inserted inline. Edit any text directly.
+      <div className="px-3 py-2 bg-[#FFFBF0]/60 dark:bg-[#0A1F17]/80 border-t border-[#C9A86A]/15 text-[11px] text-[#8B7355] dark:text-[#D4B98A] flex items-center gap-2">
+        <ImageIcon size={12} className="text-[#C9A86A]" /> Click <span className="font-semibold text-[#0F3D2E] dark:text-[#FFF8E7]">image icon</span> to upload photos — inserted inline. Edit any text directly.
       </div>
     </div>
   )

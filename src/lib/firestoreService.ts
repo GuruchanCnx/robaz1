@@ -723,3 +723,113 @@ export async function subscribeToNewsletterInFirestore(
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 }
+
+export interface ReviewRecord {
+  id: string;
+  orderId: string;
+  userId: string;
+  authorName: string;
+  productTitle: string;
+  rating: number;
+  comment: string;
+  lang: Lang;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function fetchUserReviewsInFirestore(userId: string): Promise<ReviewRecord[]> {
+  try {
+    const q = query(collection(db, 'reviews'), where('userId', '==', userId), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const rawLang = String(data.lang || 'EN');
+        return {
+          id: d.id,
+          orderId: String(data.orderId || ''),
+          userId: String(data.userId || ''),
+          authorName: String(data.authorName || 'Atelier Client'),
+          productTitle: String(data.productTitle || 'Rosette Bazaar Creation'),
+          rating: Math.min(5, Math.max(1, Math.round(Number(data.rating) || 5))),
+          comment: String(data.comment || ''),
+          lang: isSupportedLang(rawLang) ? rawLang : 'EN',
+          created_at: toIsoDate(data.createdAt),
+          updated_at: toIsoDate(data.updatedAt),
+        };
+      })
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'reviews');
+  }
+}
+
+export async function saveOrderReviewInFirestore(
+  user: User,
+  params: {
+    orderId: string;
+    productTitle: string;
+    rating: number;
+    comment: string;
+    lang: Lang;
+    existingReviewId?: string;
+  }
+): Promise<ReviewRecord> {
+  const safeOrderId = sanitizeId(params.orderId, 'ord');
+  const reviewId = params.existingReviewId
+    ? sanitizeId(params.existingReviewId, 'rev')
+    : sanitizeId(`rev_${safeOrderId}`, 'rev');
+  const safeRating = Math.min(5, Math.max(1, Math.round(Number(params.rating) || 5)));
+  const safeComment = String(params.comment || '').trim().slice(0, 1000);
+  if (!safeComment) {
+    throw new Error('Please write a short review comment before submitting.');
+  }
+  const safeLang: Lang = isSupportedLang(params.lang) ? params.lang : 'EN';
+  const rawFirstName = String(user.displayName || '').trim().split(/\s+/)[0] || '';
+  const safeAuthorName = (rawFirstName || 'Atelier Client').slice(0, 80);
+  const safeProductTitle = String(params.productTitle || 'Rosette Bazaar Creation').trim().slice(0, 200) || 'Rosette Bazaar Creation';
+  const docPath = `reviews/${reviewId}`;
+  const nowIso = new Date().toISOString();
+
+  try {
+    if (params.existingReviewId) {
+      await updateDoc(doc(db, 'reviews', reviewId), {
+        rating: safeRating,
+        comment: safeComment,
+        lang: safeLang,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'reviews', reviewId), {
+        orderId: safeOrderId,
+        userId: user.uid,
+        authorName: safeAuthorName,
+        productTitle: safeProductTitle,
+        rating: safeRating,
+        comment: safeComment,
+        lang: safeLang,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      id: reviewId,
+      orderId: safeOrderId,
+      userId: user.uid,
+      authorName: safeAuthorName,
+      productTitle: safeProductTitle,
+      rating: safeRating,
+      comment: safeComment,
+      lang: safeLang,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      params.existingReviewId ? OperationType.UPDATE : OperationType.CREATE,
+      docPath
+    );
+  }
+}

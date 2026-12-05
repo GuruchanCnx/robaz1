@@ -10,18 +10,19 @@ import {
   type CategorySlug,
 } from './lib/i18n'
 import { generateReceiptPDF } from './lib/pdf'
-import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn, Receipt, Columns2, LayoutGrid } from 'lucide-react'
+import { ShoppingBag, X, Search, Globe, Sparkles, Heart, Star, Award, Leaf, ChevronRight, Menu, Plus, Minus, CreditCard, QrCode, ShieldCheck, Truck, RotateCcw, BookOpen, Trophy, Target, Eye, ArrowUpRight, MapPin, Clock, Users, TrendingUp, Zap, Gift, ChevronDown, Check, Info, Settings, LogIn, Receipt, Columns2, LayoutGrid, Moon, Sun, ZoomIn } from 'lucide-react'
 import AdminDashboard from './components/AdminDashboard'
 import WishlistSection from './components/WishlistSection'
-import ConciergeChat from './components/ConciergeChat'
 import MyOrdersSection from './components/MyOrdersSection'
 import LegalInfoSection, { type LegalTab } from './components/LegalInfoSection'
 import OneHandNavBar from './components/OneHandNavBar'
+import ProductZoomModal from './components/ProductZoomModal'
 import SafeRichText from './components/SafeRichText'
 import { stripHtml } from './lib/sanitizeHtml'
 import { FALLBACK_LEOPARD_IMAGE, LEOPARD_STUDIO_IMAGES, resolveProductImage } from './lib/productAssets'
 import { getLocalizedProductCopy } from './lib/productTranslations'
 import { getStorefrontStrings } from './lib/storefrontLocale'
+import { getKidsUiCopy, getLocalizedBadge, getLocalizedMission, getLocalizedQuiz } from './lib/kidsLocale'
 import { useFirebase } from './components/FirebaseProvider'
 import {
   createOrderWithImpactInFirestore,
@@ -72,6 +73,7 @@ const CONCIERGE_OPEN_KEY = 'rosette_concierge_open_v1'
 const CART_STORAGE_KEY = 'rosette_cart_v1'
 const KIDS_PROGRESS_KEY = 'rosette_kids_progress_v1'
 const LANG_STORAGE_KEY = 'rosette_lang'
+const THEME_STORAGE_KEY = 'rosette_theme'
 const FALLBACK_IMAGE = FALLBACK_LEOPARD_IMAGE
 
 const CATEGORY_SLUGS: readonly CategorySlug[] = [
@@ -170,6 +172,22 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [activeImageIdx, setActiveImageIdx] = useState(0)
+  const [zoomState, setZoomState] = useState<{
+    open: boolean
+    product: Product | null
+    images: string[]
+    index: number
+  }>({ open: false, product: null, images: [], index: 0 })
+  const [hoverPanPos, setHoverPanPos] = useState<{ x: number; y: number } | null>(null)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY)
+      if (saved === 'dark' || saved === 'light') return saved
+    } catch {
+      // Ignore storage read failure
+    }
+    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  })
   const [duoMode, setDuoMode] = useState(false)
   const [duoProduct, setDuoProduct] = useState<Product | null>(null)
   const [duoImageIdx, setDuoImageIdx] = useState(0)
@@ -235,17 +253,45 @@ export default function App() {
   })
   const t = translations[lang]
   const ui = getStorefrontStrings(lang)
+  const kidsUi = getKidsUiCopy(lang)
 
   const marketplaceRef = useRef<HTMLDivElement>(null)
+  const [zoomClosedAt, setZoomClosedAt] = useState<number>(0)
+  const [hoverZoomIntent, setHoverZoomIntent] = useState<{
+    product: Product
+    images: string[]
+    index: number
+  } | null>(null)
 
   const toast = useCallback((msg: string) => {
     setToasts(prev => [...prev, msg])
     setTimeout(() => setToasts(prev => prev.slice(1)), 3000)
   }, [])
 
+  const toggleTheme = useCallback(() => {
+    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))
+  }, [])
+
+  const openZoomModal = useCallback((product: Product, images: string[], index = 0) => {
+    setHoverZoomIntent(null)
+    setZoomState({
+      open: true,
+      product,
+      images: images.length > 0 ? images : [resolveProductImage(product.image, product.category)],
+      index,
+    })
+  }, [])
+
+  const closeZoomModal = useCallback(() => {
+    setHoverZoomIntent(null)
+    setZoomClosedAt(Date.now())
+    setZoomState(prev => ({ ...prev, open: false }))
+  }, [])
+
   const openProduct = (product: Product) => {
     setSelectedProduct(product)
     setActiveImageIdx(0)
+    setHoverPanPos(null)
     setView('product')
     window.scrollTo(0, 0)
   }
@@ -318,6 +364,24 @@ export default function App() {
     document.documentElement.lang = lang.toLowerCase()
     document.documentElement.dir = meta.dir
   }, [lang])
+
+  // Apply and persist Light / Dark theme on documentElement
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme)
+    } catch {
+      // Ignore storage write failure
+    }
+  }, [theme])
+
+  useEffect(() => {
+    if (!hoverZoomIntent) return
+    const timer = window.setTimeout(() => {
+      openZoomModal(hoverZoomIntent.product, hoverZoomIntent.images, hoverZoomIntent.index)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [hoverZoomIntent, openZoomModal])
 
   // Sync Shopify storefront currency: when currency changes, re-render prices everywhere
   useEffect(() => {
@@ -484,16 +548,16 @@ export default function App() {
         const { auth } = await import('./firebase')
         activeUser = auth.currentUser
       } catch {
-        toast('Please sign in with Google to complete checkout')
+        toast(ui.signInToCheckoutToast)
         return
       }
     }
     if (!activeUser) {
-      toast('Please sign in with Google to complete checkout')
+      toast(ui.signInToCheckoutToast)
       return
     }
     const effectiveEmail = (emailOverride ?? activeUser.email ?? '').trim()
-    if (!effectiveEmail) { toast('Please enter email'); return }
+    if (!effectiveEmail) { toast(ui.enterEmailToast); return }
     try {
       let nextCheckoutUrl: string | null = null
       if (paymentMethod === 'shopify') {
@@ -542,11 +606,11 @@ export default function App() {
       fetchImpactFromFirestore().then(setImpact).catch(() => { })
       toast(
         nextCheckoutUrl
-          ? 'Shopify checkout ready — complete payment via Shopify'
+          ? ui.shopifyCheckoutReadyToast
           : ui.orderConfirmedDesc
       )
     } catch {
-      toast('Checkout failed - please try again')
+      toast(ui.checkoutFailedToast)
     }
   }
 
@@ -599,7 +663,8 @@ export default function App() {
   }
 
   const activeQuizzes = kidsQuizzes.length > 0 ? kidsQuizzes : DEFAULT_KIDS_QUIZZES
-  const currentQuiz = activeQuizzes[quizIdx % activeQuizzes.length]
+  const rawCurrentQuiz = activeQuizzes[quizIdx % activeQuizzes.length]
+  const currentQuiz = getLocalizedQuiz(rawCurrentQuiz, lang)
   const explorerLevel = Math.min(5, Math.floor(kidsProgress.score / 50) + 1)
 
   const completeMission = (mission: KidsMissionRecord) => {
@@ -611,7 +676,7 @@ export default function App() {
       score: prev.score + bonus,
       completedMissionIds: [...prev.completedMissionIds, mission.id],
     }))
-    toast(`Mission completed! +${bonus} Explorer pts`)
+    toast(kidsUi.missionCompletedToast(bonus))
   }
 
   const isBadgeEarned = (badge: KidsBadgeRecord): boolean => {
@@ -628,32 +693,29 @@ export default function App() {
   const displayFeatured = featuredSelection.length > 0 ? featuredSelection : products.slice(0, 4)
 
   return (
-    <div className="min-h-screen bg-[#FFFBF0] text-[#0F3D2E] selection:bg-[#C9A86A]/30 pb-28">
-      {/* SEO Meta injected via head */}
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');`}</style>
-
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#FFFBF0] dark:bg-[#071A13] text-[#0F3D2E] dark:text-[#F7F1E1] selection:bg-[#C9A86A]/30 pb-28 transition-colors duration-200">
       {/* Top announcement bar */}
-      <div className="leopard-gradient text-[#FFF8E7] text-[11px] tracking-[0.18em] font-medium text-center py-2.5 px-4 flex items-center justify-center gap-3">
+      <div className="leopard-gradient text-[#FFF8E7] text-[11px] tracking-[0.16em] font-medium text-center py-2.5 px-4 flex items-center justify-center gap-3">
         <span className="hidden sm:inline opacity-80">✦</span>
-        <span>{ui.announcement}</span>
+        <span className="max-w-full break-words">{ui.announcement}</span>
         <span className="hidden sm:inline opacity-80">✦</span>
       </div>
 
       {/* iOS 27 Liquid Glass Navigation */}
       <header className="sticky top-0 z-40 liquid-glass border-b border-[#C9A86A]/20">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-[68px] gap-4">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between h-[68px] gap-2 sm:gap-4">
             {/* Logo */}
             <button onClick={() => setView('home')} className="flex items-center gap-3 shrink-0 focus:outline-none" aria-label="Rosette Bazaar Home">
-              <img src="/images/logo.png" alt="Rosette Bazaar" className="h-11 w-11 rounded-full object-cover border border-[#C9A86A]/30 shadow-sm" />
-              <div className="text-left hidden sm:block">
-                <div className="font-display font-semibold tracking-[0.14em] text-[13px] leading-none text-[#0F3D2E]">ROSETTE BAZAAR</div>
-                <div className="text-[9px] tracking-[0.2em] text-[#8B7355] font-medium">BANGKOK — PARIS</div>
+              <img src="/images/logo.png" alt="Rosette Bazaar" className="h-10 w-10 sm:h-11 sm:w-11 rounded-full object-cover border border-[#C9A86A]/30 shadow-sm" />
+              <div className="text-start hidden sm:block">
+                <div className="font-display font-semibold tracking-[0.14em] text-[13px] leading-none text-[#0F3D2E] dark:text-[#FFF8E7]">ROSETTE BAZAAR</div>
+                <div className="text-[9px] tracking-[0.2em] text-[#8B7355] dark:text-[#D4B98A] font-medium">BANGKOK — PARIS</div>
               </div>
             </button>
 
             {/* Desktop Nav */}
-            <nav className="hidden lg:flex items-center gap-1 bg-white/65 backdrop-blur-xl rounded-full p-1 border border-white/70 shadow-sm" aria-label="Main">
+            <nav className="hidden lg:flex items-center gap-1 bg-white/65 dark:bg-[#0D281E]/85 backdrop-blur-xl rounded-full p-1 border border-white/70 dark:border-[#C9A86A]/25 shadow-sm" aria-label="Main">
               {[
                 { id: 'marketplace', label: t.nav.marketplace },
                 { id: 'impact', label: t.nav.impact },
@@ -664,7 +726,7 @@ export default function App() {
                 <button
                   key={item.id}
                   onClick={() => setView(item.id as View)}
-                  className={`liquid-pill px-4 py-2 rounded-full text-[13px] font-medium tracking-wide transition-all whitespace-nowrap ${view === item.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/70 hover:text-[#0F3D2E] hover:bg-white'}`}
+                  className={`liquid-pill px-4 py-2 rounded-full text-[13px] font-medium tracking-wide transition-all whitespace-nowrap ${view === item.id ? 'bg-[#0F3D2E] text-white shadow-md border border-[#C9A86A]/35' : 'text-[#0F3D2E]/75 dark:text-[#F7F1E1]/80 hover:text-[#0F3D2E] dark:hover:text-[#FFF8E7] hover:bg-white dark:hover:bg-[#133628]'}`}
                 >
                   {item.label}
                 </button>
@@ -672,16 +734,27 @@ export default function App() {
             </nav>
 
             {/* Actions */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Theme Switcher */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? ui.lightTheme : ui.darkTheme}
+                title={theme === 'dark' ? ui.lightTheme : ui.darkTheme}
+                className="liquid-pill w-9 h-9 rounded-full bg-white/90 dark:bg-[#103024] border border-[#C9A86A]/25 text-[#0F3D2E] dark:text-[#E8C99A] flex items-center justify-center hover:bg-white dark:hover:bg-[#164232] transition shrink-0"
+              >
+                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+              </button>
+
               {/* Language Selector (12 Global Languages + Auto-Detect + RTL) */}
               <div className="relative">
-                <button onClick={() => setShowLang(!showLang)} className="liquid-pill flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-white/90 border border-[#C9A86A]/25 text-xs font-semibold tracking-widest hover:bg-white transition" aria-label="Select language" aria-expanded={showLang}>
+                <button onClick={() => { setShowLang(!showLang); setShowCurrency(false) }} className="liquid-pill flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-white/90 dark:bg-[#103024] border border-[#C9A86A]/25 text-xs font-semibold tracking-widest hover:bg-white dark:hover:bg-[#164232] transition text-[#0F3D2E] dark:text-[#FFF8E7]" aria-label="Select language" aria-expanded={showLang}>
                   <Globe size={14} className="text-[#C9A86A]" /> {lang} <ChevronDown size={12} className={`transition ${showLang ? 'rotate-180' : ''}`} />
                 </button>
                 {showLang && (
-                  <div className="absolute right-0 mt-2 w-[310px] sm:w-[340px] liquid-glass rounded-2xl p-2.5 shadow-2xl z-50 max-h-[420px] overflow-auto">
-                    <div className="flex items-center justify-between px-2 py-1.5 mb-1 border-b border-[#C9A86A]/15">
-                      <span className="text-[10px] tracking-[0.14em] text-[#8B7355] font-semibold uppercase">12 Languages • Auto-Translate</span>
+                  <div className="absolute end-0 mt-2 w-[300px] sm:w-[340px] max-w-[calc(100vw-1.5rem)] liquid-glass rounded-2xl p-2.5 shadow-2xl z-50 max-h-[420px] overflow-auto">
+                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 mb-1 border-b border-[#C9A86A]/15">
+                      <span className="text-[10px] tracking-[0.12em] text-[#8B7355] dark:text-[#D4B98A] font-semibold uppercase truncate">{ui.langMenuHeader}</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -690,7 +763,7 @@ export default function App() {
                           setShowLang(false)
                           toast(`${ui.autoDetect}: ${getLanguageMeta(detected).nativeName}`)
                         }}
-                        className="text-[10px] font-bold text-[#0F3D2E] bg-[#FFF8E8] border border-[#C9A86A]/35 rounded-full px-2.5 py-1 hover:bg-[#C9A86A]/25 transition"
+                        className="text-[10px] font-bold text-[#0F3D2E] dark:text-[#FFF8E7] bg-[#FFF8E8] dark:bg-[#133628] border border-[#C9A86A]/35 rounded-full px-2.5 py-1 hover:bg-[#C9A86A]/25 transition whitespace-nowrap shrink-0"
                       >
                         {ui.autoDetect}
                       </button>
@@ -701,13 +774,13 @@ export default function App() {
                           key={l.code}
                           type="button"
                           onClick={() => { setLang(l.code); setShowLang(false) }}
-                          className={`text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-1 transition ${
-                            lang === l.code ? 'bg-[#0F3D2E] text-white shadow-sm' : 'hover:bg-white/80 text-[#0F3D2E]'
+                          className={`text-start px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-1 transition ${
+                            lang === l.code ? 'bg-[#0F3D2E] text-white shadow-sm' : 'hover:bg-white/80 dark:hover:bg-[#154030] text-[#0F3D2E] dark:text-[#FFF8E7]'
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="font-semibold truncate">{l.nativeName}</div>
-                            <div className={`text-[10px] truncate ${lang === l.code ? 'text-white/75' : 'text-[#8B7355]'}`}>
+                            <div className={`text-[10px] truncate ${lang === l.code ? 'text-white/75' : 'text-[#8B7355] dark:text-[#D4B98A]'}`}>
                               {l.code} • {l.region}
                             </div>
                           </div>
@@ -721,17 +794,17 @@ export default function App() {
 
               {/* Currency - Shopify synced */}
               <div className="relative hidden sm:block">
-                <button onClick={() => setShowCurrency(!showCurrency)} className="liquid-pill flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/90 border border-[#C9A86A]/25 text-xs font-semibold hover:bg-white transition" aria-label="Select currency" aria-expanded={showCurrency}>
+                <button onClick={() => { setShowCurrency(!showCurrency); setShowLang(false) }} className="liquid-pill flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/90 dark:bg-[#103024] border border-[#C9A86A]/25 text-xs font-semibold hover:bg-white dark:hover:bg-[#164232] transition text-[#0F3D2E] dark:text-[#FFF8E7]" aria-label="Select currency" aria-expanded={showCurrency}>
                   {currencies[currency].symbol} {currency} <ChevronDown size={12} className={`transition ${showCurrency ? 'rotate-180' : ''}`} />
                 </button>
                 {showCurrency && (
-                  <div className="absolute right-0 mt-2 w-[280px] liquid-glass rounded-2xl p-2 shadow-xl z-50 max-h-[360px] overflow-auto">
-                    <div className="text-[10px] tracking-[0.16em] text-[#8B7355] px-3 py-2 font-semibold">SHOPIFY STOREFRONT CURRENCY • SYNCED TO CHECKOUT</div>
+                  <div className="absolute end-0 mt-2 w-[280px] max-w-[calc(100vw-1.5rem)] liquid-glass rounded-2xl p-2 shadow-xl z-50 max-h-[360px] overflow-auto">
+                    <div className="text-[10px] tracking-[0.14em] text-[#8B7355] dark:text-[#D4B98A] px-3 py-2 font-semibold">{ui.currencyMenuHeader}</div>
                     <div className="grid grid-cols-2 gap-1">
                       {(Object.keys(currencies) as CurrencyCode[]).map(code => (
-                        <button key={code} onClick={() => { setCurrency(code); setShowCurrency(false); toast(`Currency → ${code} • Checkout will charge in ${code}`) }} className={`text-left px-3 py-2.5 rounded-xl text-xs flex flex-col ${currency === code ? 'bg-[#0F3D2E] text-white' : 'hover:bg-white/80 border border-transparent hover:border-[#C9A86A]/20'}`}>
+                        <button key={code} onClick={() => { setCurrency(code); setShowCurrency(false); toast(ui.currencyUpdatedToast(code)) }} className={`text-start px-3 py-2.5 rounded-xl text-xs flex flex-col ${currency === code ? 'bg-[#0F3D2E] text-white' : 'hover:bg-white/80 dark:hover:bg-[#154030] border border-transparent hover:border-[#C9A86A]/20 text-[#0F3D2E] dark:text-[#FFF8E7]'}`}>
                           <span className="font-bold">{currencies[code].symbol} {code}</span>
-                          <span className={`text-[10px] ${currency === code ? 'text-white/70' : 'text-[#8B7355]'}`}>{currencies[code].name}</span>
+                          <span className={`text-[10px] ${currency === code ? 'text-white/70' : 'text-[#8B7355] dark:text-[#D4B98A]'}`}>{currencies[code].name}</span>
                         </button>
                       ))}
                     </div>
@@ -740,31 +813,31 @@ export default function App() {
               </div>
 
               {/* Search */}
-              <div className="hidden md:flex items-center gap-2 bg-white/90 border border-[#C9A86A]/25 rounded-full px-3 py-2 focus-within:border-[#C9A86A] focus-within:ring-2 focus-within:ring-[#C9A86A]/20 transition">
-                <Search size={14} className="text-[#8B7355]" />
-                <input value={search} onChange={e => setSearch(e.target.value)} placeholder={ui.searchPlaceholder} className="bg-transparent outline-none text-xs w-28 lg:w-36 placeholder:text-[#8B7355]/60" aria-label="Search products" />
+              <div className="hidden md:flex items-center gap-2 bg-white/90 dark:bg-[#103024] border border-[#C9A86A]/25 rounded-full px-3 py-2 focus-within:border-[#C9A86A] focus-within:ring-2 focus-within:ring-[#C9A86A]/20 transition">
+                <Search size={14} className="text-[#8B7355] dark:text-[#D4B98A]" />
+                <input value={search} onChange={e => setSearch(e.target.value)} placeholder={ui.searchPlaceholder} className="bg-transparent outline-none text-xs w-28 lg:w-36 text-[#0F3D2E] dark:text-[#FFF8E7] placeholder:text-[#8B7355]/60 dark:placeholder:text-[#D4B98A]/60" aria-label={ui.searchPlaceholder} />
               </div>
 
               {/* Admin */}
-              <button onClick={() => setView('admin')} className={`hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition whitespace-nowrap shrink-0 ${view==='admin' ? 'bg-[#0F3D2E] text-white border-[#0F3D2E]' : 'bg-white border-[#C9A86A]/20 hover:bg-[#FFFBF0]'}`} aria-label="Admin dashboard">
-                <Settings size={14} className={view==='admin' ? 'text-white' : 'text-[#C9A86A]'} /> Admin
+              <button onClick={() => setView('admin')} className={`hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition whitespace-nowrap shrink-0 ${view==='admin' ? 'bg-[#0F3D2E] text-white border-[#0F3D2E]' : 'bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border-[#C9A86A]/25 hover:bg-[#FFFBF0] dark:hover:bg-[#164232]'}`} aria-label={ui.adminLabel}>
+                <Settings size={14} className={view==='admin' ? 'text-white' : 'text-[#C9A86A]'} /> {ui.adminLabel}
               </button>
               {/* Wishlist */}
               <button
                 type="button"
                 onClick={() => setView('wishlist')}
-                aria-label={`${t.nav.wishlist}, ${wishlistIds.length} items`}
+                aria-label={`${t.nav.wishlist}, ${wishlistIds.length}`}
                 aria-pressed={view === 'wishlist'}
-                className={`relative flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full border text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                   view === 'wishlist'
                     ? 'bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-md'
-                    : 'bg-white text-[#0F3D2E] border-[#C9A86A]/25 hover:bg-[#FFFBF0]'
+                    : 'bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border-[#C9A86A]/25 hover:bg-[#FFFBF0] dark:hover:bg-[#164232]'
                 }`}
               >
                 <Heart
                   size={14}
                   fill={wishlistIds.length > 0 ? '#C9A86A' : 'none'}
-                  className={view === 'wishlist' ? 'text-[#C9A86A]' : wishlistIds.length > 0 ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'}
+                  className={view === 'wishlist' || wishlistIds.length > 0 ? 'text-[#C9A86A]' : 'text-[#0F3D2E] dark:text-[#FFF8E7]'}
                 />
                 <span className="hidden sm:inline">{t.nav.wishlist}</span>
                 {wishlistIds.length > 0 && (
@@ -774,15 +847,15 @@ export default function App() {
                 )}
               </button>
               {/* Bag */}
-              <button onClick={() => setCartOpen(true)} className="relative flex items-center gap-2 bg-[#0F3D2E] text-white rounded-full pl-3 pr-1 py-1 hover:bg-[#143D2F] transition shadow-md whitespace-nowrap shrink-0" aria-label={`Shopping bag, ${cartCount} items`}>
+              <button onClick={() => setCartOpen(true)} className="relative flex items-center gap-2 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full ps-2.5 sm:ps-3 pe-1 py-1 hover:bg-[#143D2F] transition shadow-md whitespace-nowrap shrink-0" aria-label={`${t.nav.bag}, ${cartCount}`}>
                 <span className="text-xs font-semibold tracking-wide hidden sm:inline">{t.nav.bag}</span>
                 <span className="bg-[#C9A86A] text-[#0F3D2E] rounded-full w-7 h-7 flex items-center justify-center relative">
                   <ShoppingBag size={14} />
-                  {cartCount > 0 && <span className="absolute -top-1 -right-1 bg-white text-[#0F3D2E] text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center border border-[#C9A86A] tabular-nums">{cartCount}</span>}
+                  {cartCount > 0 && <span className="absolute -top-1 -end-1 bg-white text-[#0F3D2E] text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center border border-[#C9A86A] tabular-nums">{cartCount}</span>}
                 </span>
               </button>
 
-              <button onClick={() => setMobileMenu(!mobileMenu)} className="lg:hidden p-2 rounded-full bg-white border border-[#C9A86A]/20" aria-label="Menu" aria-expanded={mobileMenu}>
+              <button onClick={() => setMobileMenu(!mobileMenu)} className="lg:hidden p-2 rounded-full bg-white dark:bg-[#103024] border border-[#C9A86A]/25 text-[#0F3D2E] dark:text-[#FFF8E7]" aria-label="Menu" aria-expanded={mobileMenu}>
                 {mobileMenu ? <X size={18} /> : <Menu size={18} />}
               </button>
             </div>
@@ -792,20 +865,27 @@ export default function App() {
           {mobileMenu && (
             <div className="lg:hidden pb-4 space-y-3">
               <div className="flex gap-2">
-                <div className="flex-1 flex items-center gap-2 bg-white border border-[#C9A86A]/20 rounded-full px-3 py-2">
-                  <Search size={14} className="text-[#8B7355]" />
-                  <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search..." className="bg-transparent outline-none text-sm w-full" />
+                <div className="flex-1 flex items-center gap-2 bg-white dark:bg-[#103024] border border-[#C9A86A]/25 rounded-full px-3 py-2">
+                  <Search size={14} className="text-[#8B7355] dark:text-[#D4B98A]" />
+                  <input value={search} onChange={e => setSearch(e.target.value)} placeholder={ui.searchPlaceholder} className="bg-transparent outline-none text-sm w-full text-[#0F3D2E] dark:text-[#FFF8E7]" />
                 </div>
                 <div className="relative">
-                  <button onClick={() => setShowCurrency(!showCurrency)} className="px-3 py-2 rounded-full bg-white border border-[#C9A86A]/20 text-xs font-bold h-full">{currency}</button>
+                  <button onClick={() => setShowCurrency(!showCurrency)} className="px-3 py-2 rounded-full bg-white dark:bg-[#103024] border border-[#C9A86A]/25 text-xs font-bold h-full text-[#0F3D2E] dark:text-[#FFF8E7]">{currency}</button>
                   {showCurrency && (
-                    <div className="absolute right-0 mt-2 w-48 glass-card rounded-2xl p-2 shadow-xl z-50 grid grid-cols-2 gap-1">
+                    <div className="absolute end-0 mt-2 w-48 glass-card rounded-2xl p-2 shadow-xl z-50 grid grid-cols-2 gap-1">
                       {(Object.keys(currencies) as CurrencyCode[]).map(code => (
-                        <button key={code} onClick={() => { setCurrency(code); setShowCurrency(false) }} className={`px-2 py-2 rounded-xl text-xs font-bold ${currency === code ? 'bg-[#0F3D2E] text-white' : 'bg-white'}`}>{code}</button>
+                        <button key={code} onClick={() => { setCurrency(code); setShowCurrency(false) }} className={`px-2 py-2 rounded-xl text-xs font-bold ${currency === code ? 'bg-[#0F3D2E] text-white' : 'bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7]'}`}>{code}</button>
                       ))}
                     </div>
                   )}
                 </div>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="px-3 py-2 rounded-full bg-white dark:bg-[#103024] border border-[#C9A86A]/25 text-xs font-semibold flex items-center gap-1 text-[#0F3D2E] dark:text-[#FFF8E7]"
+                >
+                  {theme === 'dark' ? <Sun size={14} className="text-[#C9A86A]" /> : <Moon size={14} />}
+                </button>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {[
@@ -815,9 +895,9 @@ export default function App() {
                   { id: 'impact', label: t.nav.impact },
                   { id: 'kids', label: t.nav.kids },
                   { id: 'about', label: t.nav.about },
-                  { id: 'admin', label: 'Admin' },
+                  { id: 'admin', label: ui.adminLabel },
                 ].map(item => (
-                  <button key={item.id} onClick={() => { setView(item.id as View); setMobileMenu(false) }} className={`px-4 py-3 rounded-2xl text-sm font-medium border ${view === item.id ? 'bg-[#0F3D2E] text-white border-[#0F3D2E]' : 'bg-white border-[#C9A86A]/20'}`}>{item.label}</button>
+                  <button key={item.id} onClick={() => { setView(item.id as View); setMobileMenu(false) }} className={`px-4 py-3 rounded-2xl text-sm font-medium border ${view === item.id ? 'bg-[#0F3D2E] text-white border-[#0F3D2E]' : 'bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border-[#C9A86A]/25'}`}>{item.label}</button>
                 ))}
               </div>
             </div>
@@ -827,10 +907,10 @@ export default function App() {
 
       {/* Sticky Category Bar - iOS 27 Liquid Glass */}
       <div className="sticky top-[68px] z-30 liquid-glass border-b border-[#C9A86A]/15">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2 py-3 overflow-x-auto scrollbar-none" style={{ scrollbarWidth: 'none' }}>
-            <span className="hidden sm:flex items-center gap-2 text-[10px] tracking-[0.16em] font-semibold text-[#8B7355] shrink-0 pr-2 border-r border-[#C9A86A]/20 mr-1">
-              <Sparkles size={12} className="text-[#C9A86A]" /> ATELIERS
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2 py-3 overflow-x-auto scrollbar-none max-w-full" style={{ scrollbarWidth: 'none' }}>
+            <span className="hidden sm:flex items-center gap-2 text-[10px] tracking-[0.16em] font-semibold text-[#8B7355] dark:text-[#D4B98A] shrink-0 pe-2 border-e border-[#C9A86A]/20 me-1">
+              <Sparkles size={12} className="text-[#C9A86A]" /> {ui.ateliersEyebrow}
             </span>
             {(categories.length
               ? categories
@@ -850,17 +930,17 @@ export default function App() {
                 <button
                   key={slug}
                   onClick={() => { setCategory(slug); setView('marketplace') }}
-                  className={`liquid-pill shrink-0 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium tracking-wide border transition-all ${active ? 'bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-md' : 'bg-white/90 text-[#0F3D2E] border-[#C9A86A]/20 hover:border-[#C9A86A] hover:bg-white'}`}
+                  className={`liquid-pill shrink-0 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium tracking-wide border transition-all ${active ? 'bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-md' : 'bg-white/90 dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border-[#C9A86A]/25 hover:border-[#C9A86A] hover:bg-white dark:hover:bg-[#164232]'}`}
                   aria-pressed={active}
-                  aria-label={`Filter by ${label}`}
+                  aria-label={label}
                 >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${active ? 'bg-white/15 text-white' : 'bg-[#FFFBF0] border border-[#C9A86A]/20'}`}>{meta.icon}</span>
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${active ? 'bg-white/15 text-white' : 'bg-[#FFFBF0] dark:bg-[#0D281E] border border-[#C9A86A]/25'}`}>{meta.icon}</span>
                   {label}
                 </button>
               )
             })}
-            <span className="ml-auto hidden md:flex items-center gap-2 text-[11px] text-[#8B7355] shrink-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> {filtered.length} {ui.piecesLabel} • {ui.freeShipping}
+            <span className="ms-auto hidden md:flex items-center gap-2 text-[11px] text-[#8B7355] dark:text-[#D4B98A] shrink-0">
+              {filtered.length} {ui.piecesLabel} • {ui.freeShipping}
             </span>
           </div>
         </div>
@@ -915,42 +995,42 @@ export default function App() {
                 {/* Hero visual - iOS 27 Liquid Glass card */}
                 <div className="relative">
                   <div className="liquid-glass rounded-[32px] p-3 shadow-2xl">
-                    <div className="bg-[#FFFBF0] rounded-[24px] overflow-hidden">
+                    <div className="bg-[#FFFBF0] dark:bg-[#0D281E] rounded-[24px] overflow-hidden">
                       <div className="relative aspect-[4/3] overflow-hidden">
                         <img src={LEOPARD_STUDIO_IMAGES.apparel} alt="Jaipur Leopard Silk Trench Coat" className="w-full h-full object-cover" />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/40 via-transparent to-transparent" />
-                        <div className="absolute bottom-3 left-3 right-3 liquid-glass rounded-2xl p-3 flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <img src="/images/logo.png" alt="" className="w-10 h-10 rounded-full object-cover border-2 border-white" />
-                            <div>
-                              <div className="text-xs font-bold text-[#0F3D2E]">Atelier Bangkok</div>
-                              <div className="text-[10px] text-[#8B7355]">Verified • Since 2019</div>
+                        <div className="absolute bottom-3 start-3 end-3 liquid-glass rounded-2xl p-3 flex items-center justify-between">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img src="/images/logo.png" alt="" className="w-10 h-10 rounded-full object-cover border-2 border-white shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#0F3D2E] dark:text-[#FFF8E7] truncate">Atelier Bangkok</div>
+                              <div className="text-[10px] text-[#8B7355] dark:text-[#D4B98A] truncate">{ui.atelierBangkokVerified}</div>
                             </div>
                           </div>
-                          <span className="bg-[#0F3D2E] text-white text-[10px] px-3 py-1.5 rounded-full font-semibold">LIVE</span>
+                          <span className="bg-[#0F3D2E] text-white text-[10px] px-3 py-1.5 rounded-full font-semibold shrink-0">{ui.liveBadge}</span>
                         </div>
                       </div>
                       <div className="p-5">
                         <div className="flex items-center gap-2 text-[10px] tracking-[0.14em] text-[#C9A86A] font-semibold">
-                          <Star size={12} fill="#C9A86A" /> EDITOR'S PICK • NEW SEASON
+                          <Star size={12} fill="#C9A86A" /> {ui.editorPickTag}
                         </div>
-                        <h3 className="font-display text-xl font-medium mt-2">{products[0] ? titleFor(products[0]) : 'The Jaipur Leopard Coat'}</h3>
-                        <p className="text-xs text-[#8B7355] mt-1 leading-5">Hand-block printed mulberry silk • Natural dyes • 38 curated leopard pieces</p>
+                        <h3 className="font-display text-xl font-medium mt-2 text-[#0F3D2E] dark:text-[#FFF8E7]">{products[0] ? titleFor(products[0]) : 'The Jaipur Leopard Coat'}</h3>
+                        <p className="text-xs text-[#8B7355] dark:text-[#D4B98A] mt-1 leading-5">{ui.heroShowcaseDesc}</p>
                         <div className="flex items-center justify-between mt-4">
-                          <span className="font-semibold text-[#0F3D2E]">{formatPrice(8900, currency)}</span>
-                          <button onClick={scrollToMarketplace} className="liquid-pill bg-[#0F3D2E] text-white px-4 py-2 rounded-full text-xs font-semibold hover:bg-[#1A5C45] transition">{t.hero.cta}</button>
+                          <span className="font-semibold text-[#0F3D2E] dark:text-[#FFF8E7] tabular-nums">{formatPrice(8900, currency)}</span>
+                          <button onClick={scrollToMarketplace} className="liquid-pill bg-[#0F3D2E] text-white px-4 py-2 rounded-full text-xs font-semibold hover:bg-[#1A5C45] transition border border-[#C9A86A]/30">{t.hero.cta}</button>
                         </div>
                       </div>
                     </div>
                   </div>
                   {/* Floating badges */}
-                  <div className="absolute -top-2 -right-2 liquid-glass rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-emerald-50 flex items-center justify-center"><Leaf size={16} className="text-emerald-700" /></div>
-                    <div><div className="text-xs font-bold">3% Donated</div><div className="text-[10px] text-[#8B7355]">Every purchase</div></div>
+                  <div className="absolute top-2 end-2 sm:-top-2 sm:-end-2 liquid-glass rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center"><Leaf size={16} className="text-emerald-700 dark:text-emerald-300" /></div>
+                    <div><div className="text-xs font-bold text-[#0F3D2E] dark:text-[#FFF8E7]">{ui.donatedStat}</div><div className="text-[10px] text-[#8B7355] dark:text-[#D4B98A]">{ui.everyPurchase}</div></div>
                   </div>
-                  <div className="absolute -bottom-4 -left-4 liquid-glass-dark text-white rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
+                  <div className="absolute bottom-2 start-2 sm:-bottom-4 sm:-start-4 liquid-glass-dark text-white rounded-2xl shadow-xl px-4 py-3 hidden sm:flex items-center gap-3">
                     <QrCode size={18} className="text-[#C9A86A]" />
-                    <div><div className="text-xs font-semibold">PromptPay QR</div><div className="text-[10px] text-white/70">Instant Thai payment</div></div>
+                    <div><div className="text-xs font-semibold">{ui.promptPayTitle}</div><div className="text-[10px] text-white/70">{ui.instantThaiPayment}</div></div>
                   </div>
                 </div>
               </div>
@@ -964,7 +1044,7 @@ export default function App() {
                 <span className="w-8 h-8 rounded-full bg-[#0F3D2E] text-[#C9A86A] flex items-center justify-center text-sm">✦</span>
                 {ui.maisonSelection}
               </h2>
-              <button onClick={scrollToMarketplace} className="text-xs font-semibold tracking-[0.14em] text-[#0F3D2E] flex items-center gap-1 hover:gap-2 transition-all">
+              <button onClick={scrollToMarketplace} className="text-xs font-semibold tracking-[0.14em] text-[#0F3D2E] dark:text-[#E8C99A] flex items-center gap-1 hover:gap-2 transition-all">
                 {ui.viewAll} <ChevronRight size={14} />
               </button>
             </div>
@@ -973,12 +1053,12 @@ export default function App() {
                 const saved = isInWishlist(p.id)
                 return (
                   <div key={p.id} className="group">
-                    <div className="relative aspect-[4/5] rounded-[20px] overflow-hidden bg-[#FFF8E8] border border-[#C9A86A]/15">
+                    <div className="relative aspect-[4/5] rounded-[20px] overflow-hidden bg-[#FFF8E8] dark:bg-[#0B2219] border border-[#C9A86A]/15">
                       <button
                         type="button"
                         onClick={() => openProduct(p)}
-                        className="block w-full h-full text-left"
-                        aria-label={`View ${titleFor(p)}`}
+                        className="block w-full h-full text-start"
+                        aria-label={`${t.product.view}: ${titleFor(p)}`}
                       >
                         <img
                           src={resolveProductImage(p.image, p.category)}
@@ -988,26 +1068,26 @@ export default function App() {
                           loading="lazy"
                         />
                       </button>
-                      {p.badge && <span className="absolute top-3 left-3 bg-[#C9A86A] text-[#0F3D2E] text-[10px] font-bold tracking-widest px-2.5 py-1 rounded-full pointer-events-none">{p.badge}</span>}
+                      {p.badge && <span className="absolute top-3 start-3 bg-[#C9A86A] text-[#0F3D2E] text-[10px] font-bold tracking-widest px-2.5 py-1 rounded-full pointer-events-none">{p.badge}</span>}
                       <button
                         type="button"
                         onClick={() => toggleWishlist(p)}
                         aria-pressed={saved}
-                        aria-label={saved ? `Remove ${titleFor(p)} from wishlist` : `Save ${titleFor(p)} to wishlist`}
-                        className={`absolute top-3 right-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
+                        aria-label={saved ? `${ui.savedToWishlist}: ${titleFor(p)}` : `${ui.saveToWishlist}: ${titleFor(p)}`}
+                        className={`absolute top-3 end-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
                           saved
                             ? 'bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40'
-                            : 'bg-white/95 text-[#0F3D2E] border border-[#C9A86A]/25 hover:bg-white'
+                            : 'bg-white/95 dark:bg-[#103024]/95 text-[#0F3D2E] dark:text-[#FFF8E7] border border-[#C9A86A]/25 hover:bg-white dark:hover:bg-[#164232]'
                         }`}
                       >
-                        <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'} />
+                        <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E] dark:text-[#FFF8E7]'} />
                       </button>
                       <button
                         type="button"
                         onClick={() => addToBag(p)}
                         disabled={p.stock === 0}
-                        className="absolute bottom-3 right-3 z-10 w-9 h-9 bg-white rounded-full shadow-lg flex items-center justify-center hover:bg-[#0F3D2E] hover:text-white transition opacity-0 group-hover:opacity-100 focus:opacity-100 disabled:opacity-40"
-                        aria-label={`Add ${titleFor(p)} to bag`}
+                        className="absolute bottom-3 end-3 z-10 w-9 h-9 bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border border-[#C9A86A]/25 rounded-full shadow-lg flex items-center justify-center hover:bg-[#0F3D2E] hover:text-white transition opacity-0 group-hover:opacity-100 focus:opacity-100 disabled:opacity-40"
+                        aria-label={`${t.product.addToBag}: ${titleFor(p)}`}
                       >
                         <Plus size={16} />
                       </button>
@@ -1015,9 +1095,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => openProduct(p)}
-                      className="pt-3 text-left w-full"
+                      className="pt-3 text-start w-full"
                     >
-                      <div className="text-[10px] tracking-[0.14em] text-[#8B7355] font-medium">{p.origin}</div>
+                      <div className="text-[10px] tracking-[0.14em] text-[#8B7355] dark:text-[#D4B98A] font-medium">{p.origin}</div>
                       <div className="text-sm font-medium leading-tight mt-1 line-clamp-1">{titleFor(p)}</div>
                       <div className="text-sm font-semibold mt-1 tabular-nums">{formatPrice(p.price_thb, currency)}</div>
                     </button>
@@ -1063,13 +1143,13 @@ export default function App() {
           {view === 'marketplace' && (
             <div className="mb-6">
               <h1 className="font-display text-3xl font-medium">{t.nav.marketplace}</h1>
-              <p className="text-sm text-[#8B7355] mt-1">{filtered.length} {ui.atelierPieces} • {ui.currencySynced}</p>
+              <p className="text-sm text-[#8B7355] dark:text-[#D4B98A] mt-1">{filtered.length} {ui.atelierPieces} • {ui.currencySynced}</p>
             </div>
           )}
           {view === 'home' && (
             <div className="flex items-center justify-between mb-6">
               <h2 className="font-display text-2xl font-medium">{ui.fullBazaar}</h2>
-              <button onClick={() => setView('marketplace')} className="hidden sm:flex items-center gap-2 text-xs font-semibold tracking-widest border border-[#C9A86A]/30 rounded-full px-4 py-2 hover:bg-white transition">
+              <button onClick={() => setView('marketplace')} className="hidden sm:flex items-center gap-2 text-xs font-semibold tracking-widest border border-[#C9A86A]/30 rounded-full px-4 py-2 hover:bg-white dark:hover:bg-[#103024] transition">
                 {ui.browseAll} <ChevronRight size={14} />
               </button>
             </div>
@@ -1077,9 +1157,9 @@ export default function App() {
 
           {/* Filters + Apple DUO Toggle row */}
           <div className="flex flex-wrap items-center gap-3 mb-6">
-            <div className="flex items-center gap-2 text-xs text-[#8B7355]">
-              <span className="hidden sm:inline font-medium tracking-wide">FILTER:</span>
-              <select value={category} onChange={e => setCategory(e.target.value)} className="bg-white border border-[#C9A86A]/20 rounded-full px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" aria-label="Filter by category">
+            <div className="flex items-center gap-2 text-xs text-[#8B7355] dark:text-[#D4B98A]">
+              <span className="hidden sm:inline font-medium tracking-wide">{ui.filterLabel}</span>
+              <select value={category} onChange={e => setCategory(e.target.value)} className="bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border border-[#C9A86A]/25 rounded-full px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" aria-label={ui.filterLabel}>
                 <option value="all">{t.categories.all}</option>
                 <option value="apparel">{t.categories.apparel}</option>
                 <option value="bags">{t.categories.bags}</option>
@@ -1107,16 +1187,15 @@ export default function App() {
               className={`liquid-pill hidden lg:inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold border transition ${
                 duoMode
                   ? 'bg-[#0F3D2E] text-[#C9A86A] border-[#0F3D2E] shadow-md'
-                  : 'bg-white text-[#0F3D2E] border-[#C9A86A]/30 hover:bg-[#FFF8E8]'
+                  : 'bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border-[#C9A86A]/30 hover:bg-[#FFF8E8] dark:hover:bg-[#164232]'
               }`}
             >
               {duoMode ? <Columns2 size={14} /> : <LayoutGrid size={14} />}
               <span>{duoMode ? t.nav.duoOn : t.nav.duoOff}</span>
             </button>
 
-            <div className="ml-auto flex items-center gap-2 text-[11px] text-[#8B7355] liquid-glass rounded-full px-3.5 py-2">
-              <span className="w-2 h-2 rounded-full bg-[#C9A86A] animate-pulse" />
-              {ui.currencyLabel}: <span className="font-bold text-[#0F3D2E]">{currency} • {currencies[currency].symbol}</span> • Shopify Synced ✓
+            <div className="ms-auto flex items-center gap-2 text-[11px] text-[#8B7355] dark:text-[#D4B98A] liquid-glass rounded-full px-3.5 py-2 max-w-full">
+              <span className="truncate">{ui.currencyLabel}: <span className="font-bold text-[#0F3D2E] dark:text-[#FFF8E7]">{currency} • {currencies[currency].symbol}</span> • {ui.shopifySyncedBadge}</span>
             </div>
           </div>
 
@@ -1127,8 +1206,8 @@ export default function App() {
                 const saved = isInWishlist(p.id)
                 const isInspected = duoMode && activeDuo?.id === p.id
                 return (
-                  <article key={p.id} className={`group glass-card rounded-[22px] overflow-hidden hover:border-[#C9A86A]/45 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col ${isInspected ? 'ring-2 ring-[#0F3D2E] border-[#0F3D2E]' : ''}`}>
-                    <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8]">
+                  <article key={p.id} className={`group glass-card rounded-[22px] overflow-hidden hover:border-[#C9A86A]/45 hover:shadow-xl hover:shadow-[#0F3D2E]/5 transition-all duration-300 flex flex-col ${isInspected ? 'ring-2 ring-[#0F3D2E] dark:ring-[#C9A86A] border-[#0F3D2E] dark:border-[#C9A86A]' : ''}`}>
+                    <div className="relative aspect-[4/5] overflow-hidden bg-[#FFF8E8] dark:bg-[#0B2219]">
                       <button
                         type="button"
                         onClick={() => {
@@ -1139,8 +1218,8 @@ export default function App() {
                             openProduct(p)
                           }
                         }}
-                        className="block w-full h-full text-left"
-                        aria-label={`View ${titleFor(p)}`}
+                        className="block w-full h-full text-start"
+                        aria-label={`${t.product.view}: ${titleFor(p)}`}
                       >
                         <img
                           src={resolveProductImage(p.image, p.category)}
@@ -1150,10 +1229,10 @@ export default function App() {
                           loading="lazy"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#0F3D2E]/20 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition" />
-                        {p.badge && <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">{p.badge}</span>}
-                        {p.stock < 5 && p.stock > 0 && <span className="absolute bottom-3 right-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">{ui.onlyLeft(p.stock)}</span>}
-                        {p.stock === 0 && <span className="absolute inset-0 bg-white/70 backdrop-blur-sm flex items-center justify-center text-xs font-bold tracking-widest">{t.product.soldOut}</span>}
-                        <span className="absolute bottom-3 left-3 liquid-glass text-[#0F3D2E] text-[10px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1">
+                        {p.badge && <span className="absolute top-3 start-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">{p.badge}</span>}
+                        {p.stock < 5 && p.stock > 0 && <span className="absolute bottom-3 end-3 bg-amber-500 text-white text-[10px] font-bold px-2 py-1 rounded-full">{ui.onlyLeft(p.stock)}</span>}
+                        {p.stock === 0 && <span className="absolute inset-0 bg-white/70 dark:bg-[#071A13]/80 backdrop-blur-sm flex items-center justify-center text-xs font-bold tracking-widest">{t.product.soldOut}</span>}
+                        <span className="absolute bottom-3 start-3 liquid-glass text-[#0F3D2E] dark:text-[#FFF8E7] text-[10px] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1">
                           <Eye size={10} /> {t.product.view}
                         </span>
                       </button>
@@ -1161,36 +1240,36 @@ export default function App() {
                         type="button"
                         onClick={() => toggleWishlist(p)}
                         aria-pressed={saved}
-                        aria-label={saved ? `Remove ${titleFor(p)} from wishlist` : `Save ${titleFor(p)} to wishlist`}
-                        className={`liquid-pill absolute top-3 right-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
+                        aria-label={saved ? `${ui.savedToWishlist}: ${titleFor(p)}` : `${ui.saveToWishlist}: ${titleFor(p)}`}
+                        className={`liquid-pill absolute top-3 end-3 z-10 w-10 h-10 rounded-full shadow-md flex items-center justify-center transition ${
                           saved
                             ? 'bg-[#0F3D2E] text-[#C9A86A] border border-[#C9A86A]/40'
-                            : 'bg-white/95 text-[#0F3D2E] border border-[#C9A86A]/25 hover:bg-white'
+                            : 'bg-white/95 dark:bg-[#103024]/95 text-[#0F3D2E] dark:text-[#FFF8E7] border border-[#C9A86A]/25 hover:bg-white dark:hover:bg-[#164232]'
                         }`}
                       >
-                        <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'} />
+                        <Heart size={16} fill={saved ? '#C9A86A' : 'none'} className={saved ? 'text-[#C9A86A]' : 'text-[#0F3D2E] dark:text-[#FFF8E7]'} />
                       </button>
                     </div>
                     <div className="p-3.5 sm:p-4 flex flex-col flex-1">
-                      <div className="flex items-center gap-1.5 text-[10px] tracking-[0.12em] text-[#8B7355] font-medium">
-                        <span className="w-1 h-1 rounded-full bg-[#C9A86A]" /> {p.origin} • {p.category}
+                      <div className="text-[10px] tracking-[0.12em] text-[#8B7355] dark:text-[#D4B98A] font-medium">
+                        {p.origin} • {p.category}
                       </div>
                       <h3 className="font-medium text-[13px] leading-5 mt-1.5 line-clamp-2 min-h-[40px]">{titleFor(p)}</h3>
-                      <p className="text-[11px] text-[#8B7355] mt-1 line-clamp-2 leading-4 hidden sm:block">{stripHtml(descFor(p)).slice(0, 90)}…</p>
-                      <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#C9A86A]/10">
+                      <p className="text-[11px] text-[#8B7355] dark:text-[#D4B98A] mt-1 line-clamp-2 leading-4 hidden sm:block">{stripHtml(descFor(p)).slice(0, 90)}…</p>
+                      <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#C9A86A]/15 gap-2">
                         <div>
-                          <div className="text-[11px] text-[#8B7355] line-through hidden sm:block tabular-nums">{formatPrice(p.price_thb * 1.2, currency)}</div>
-                          <div className="font-semibold text-[15px] text-[#0F3D2E] tabular-nums">{formatPrice(p.price_thb, currency)}</div>
-                          <div className="text-[10px] text-emerald-700 font-medium flex items-center gap-1"><Leaf size={10} /> {t.product.impact}</div>
+                          <div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A] line-through hidden sm:block tabular-nums">{formatPrice(p.price_thb * 1.2, currency)}</div>
+                          <div className="font-semibold text-[15px] text-[#0F3D2E] dark:text-[#FFF8E7] tabular-nums">{formatPrice(p.price_thb, currency)}</div>
+                          <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium flex items-center gap-1"><Leaf size={10} /> {t.product.impact}</div>
                         </div>
                         <button
                           type="button"
                           onClick={() => addToBag(p)}
                           disabled={p.stock === 0}
-                          className="liquid-pill bg-[#0F3D2E] text-white rounded-full px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-md hover:shadow-lg whitespace-nowrap shrink-0"
+                          className="liquid-pill bg-[#0F3D2E] text-white border border-[#C9A86A]/30 rounded-full px-3 sm:px-4 py-2.5 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 shadow-md hover:shadow-lg whitespace-nowrap shrink-0"
                           aria-label={t.product.addToBag}
                         >
-                          <ShoppingBag size={14} /> <span className="hidden sm:inline">{t.product.addToBag}</span><span className="sm:hidden">Add</span>
+                          <ShoppingBag size={14} /> <span className="hidden sm:inline">{t.product.addToBag}</span><span className="sm:hidden">{ui.quickAddMobile}</span>
                         </button>
                       </div>
                     </div>
@@ -1203,30 +1282,44 @@ export default function App() {
             {duoMode && activeDuo && (
               <aside aria-label={ui.duoInspectorLabel} className="hidden lg:block lg:col-span-5 sticky top-[134px] liquid-glass rounded-[28px] p-5 shadow-2xl">
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#C9A86A]/20">
-                  <span className="text-[10px] font-bold tracking-[0.16em] text-[#8B7355] uppercase flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold tracking-[0.16em] text-[#8B7355] dark:text-[#D4B98A] uppercase flex items-center gap-1.5">
                     <Columns2 size={13} className="text-[#C9A86A]" /> {ui.duoInspectorLabel}
                   </span>
                   <button
                     type="button"
                     onClick={() => openProduct(activeDuo)}
-                    className="text-xs font-semibold text-[#0F3D2E] hover:text-[#1A5C45] inline-flex items-center gap-1"
+                    className="text-xs font-semibold text-[#0F3D2E] dark:text-[#E8C99A] hover:underline inline-flex items-center gap-1"
                   >
                     {ui.openFullDetails} <ArrowUpRight size={13} />
                   </button>
                 </div>
 
-                <div className="relative aspect-[4/3] rounded-[20px] overflow-hidden bg-[#FFF8E8] mt-4 border border-[#C9A86A]/20">
-                  <img
-                    src={activeDuoImg}
-                    alt={titleFor(activeDuo)}
-                    onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
-                    className="w-full h-full object-cover"
-                  />
+                <div className="relative aspect-[4/3] rounded-[20px] overflow-hidden bg-[#FFF8E8] dark:bg-[#0B2219] mt-4 border border-[#C9A86A]/20 group">
+                  <button
+                    type="button"
+                    onClick={() => openZoomModal(activeDuo, duoGallery, duoImageIdx)}
+                    aria-label={`${ui.inspectHighRes}: ${titleFor(activeDuo)}`}
+                    className="w-full h-full block cursor-zoom-in"
+                  >
+                    <img
+                      src={activeDuoImg}
+                      alt={titleFor(activeDuo)}
+                      onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                    />
+                  </button>
                   {activeDuo.badge && (
-                    <span className="absolute top-3 left-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">
+                    <span className="pointer-events-none absolute top-3 start-3 bg-[#0F3D2E] text-[#C9A86A] text-[10px] font-bold tracking-[0.12em] px-2.5 py-1 rounded-full">
                       {activeDuo.badge}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => openZoomModal(activeDuo, duoGallery, duoImageIdx)}
+                    className="liquid-glass absolute bottom-3 end-3 px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#0F3D2E] dark:text-[#FFF8E7] inline-flex items-center gap-1.5 shadow"
+                  >
+                    <ZoomIn size={13} className="text-[#C9A86A]" /> {ui.inspectHighRes}
+                  </button>
                 </div>
 
                 {duoGallery.length > 1 && (
@@ -1236,7 +1329,7 @@ export default function App() {
                         key={`${thumb}-${idx}`}
                         type="button"
                         onClick={() => setDuoImageIdx(idx)}
-                        className={`aspect-square rounded-xl overflow-hidden border-2 transition ${duoImageIdx === idx ? 'border-[#0F3D2E]' : 'border-transparent opacity-70 hover:opacity-100'}`}
+                        className={`aspect-square rounded-xl overflow-hidden border-2 transition ${duoImageIdx === idx ? 'border-[#0F3D2E] dark:border-[#C9A86A]' : 'border-transparent opacity-70 hover:opacity-100'}`}
                       >
                         <img src={thumb} alt="" className="w-full h-full object-cover" />
                       </button>
@@ -1245,24 +1338,24 @@ export default function App() {
                 )}
 
                 <div className="mt-4">
-                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#8B7355] font-semibold">
-                    {activeDuo.origin} • {activeDuo.category} • {activeDuo.stock} in stock
+                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#8B7355] dark:text-[#D4B98A] font-semibold">
+                    {activeDuo.origin} • {activeDuo.category} • {ui.inStockLabel(activeDuo.stock)}
                   </div>
-                  <h2 className="font-display text-2xl font-medium text-[#0F3D2E] mt-1 leading-snug">
+                  <h2 className="font-display text-2xl font-medium text-[#0F3D2E] dark:text-[#FFF8E7] mt-1 leading-snug">
                     {titleFor(activeDuo)}
                   </h2>
                   <div className="flex items-baseline gap-3 mt-2">
-                    <span className="font-display text-2xl font-semibold text-[#0F3D2E] tabular-nums">
+                    <span className="font-display text-2xl font-semibold text-[#0F3D2E] dark:text-[#FFF8E7] tabular-nums">
                       {formatPrice(activeDuo.price_thb, currency)}
                     </span>
-                    <span className="text-xs text-[#8B7355] line-through tabular-nums">
+                    <span className="text-xs text-[#8B7355] dark:text-[#D4B98A] line-through tabular-nums">
                       {formatPrice(activeDuo.price_thb * 1.2, currency)}
                     </span>
-                    <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1 ml-auto">
+                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1 ms-auto">
                       <Leaf size={11} /> {formatPrice(Math.round(activeDuo.price_thb * 0.03), currency)} {ui.goesToFund}
                     </span>
                   </div>
-                  <p className="text-xs text-[#0F3D2E]/80 leading-relaxed mt-3 line-clamp-4">
+                  <p className="text-xs text-[#0F3D2E]/80 dark:text-[#FFF8E7]/80 leading-relaxed mt-3 line-clamp-4">
                     {stripHtml(descFor(activeDuo))}
                   </p>
                   <div className="flex items-center gap-2.5 mt-5">
@@ -1270,7 +1363,7 @@ export default function App() {
                       type="button"
                       onClick={() => addToBag(activeDuo)}
                       disabled={activeDuo.stock === 0}
-                      className="liquid-pill flex-1 bg-[#0F3D2E] text-white rounded-full py-3 px-4 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 transition flex items-center justify-center gap-2 shadow-md"
+                      className="liquid-pill flex-1 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full py-3 px-4 text-xs font-semibold hover:bg-[#1A5C45] disabled:opacity-40 transition flex items-center justify-center gap-2 shadow-md"
                     >
                       <ShoppingBag size={15} /> {activeDuo.stock === 0 ? t.product.soldOut : t.product.addToBag}
                     </button>
@@ -1281,7 +1374,7 @@ export default function App() {
                       className={`liquid-pill w-11 h-11 rounded-full border flex items-center justify-center transition ${
                         isInWishlist(activeDuo.id)
                           ? 'bg-[#0F3D2E] text-[#C9A86A] border-[#C9A86A]'
-                          : 'bg-white text-[#0F3D2E] border-[#C9A86A]/35 hover:bg-[#FFF8E8]'
+                          : 'bg-white dark:bg-[#103024] text-[#0F3D2E] dark:text-[#FFF8E7] border-[#C9A86A]/35 hover:bg-[#FFF8E8] dark:hover:bg-[#164232]'
                       }`}
                     >
                       <Heart size={16} fill={isInWishlist(activeDuo.id) ? '#C9A86A' : 'none'} />
@@ -1295,8 +1388,8 @@ export default function App() {
           {filtered.length === 0 && (
             <div className="text-center py-16 glass-card rounded-[24px] mt-6">
               <Search size={32} className="mx-auto text-[#C9A86A]/50" />
-              <p className="text-sm text-[#8B7355] mt-3">{ui.noPiecesFound}</p>
-              <button onClick={() => { setSearch(''); setCategory('all') }} className="mt-4 text-xs font-semibold bg-[#0F3D2E] text-white px-5 py-2 rounded-full">{ui.clearFilters}</button>
+              <p className="text-sm text-[#8B7355] dark:text-[#D4B98A] mt-3">{ui.noPiecesFound}</p>
+              <button onClick={() => { setSearch(''); setCategory('all') }} className="mt-4 text-xs font-semibold bg-[#0F3D2E] text-white border border-[#C9A86A]/35 px-5 py-2 rounded-full">{ui.clearFilters}</button>
             </div>
           )}
         </section>
@@ -1311,18 +1404,61 @@ export default function App() {
         const mainImg = gallery[activeImageIdx] || resolveProductImage(selectedProduct.image, selectedProduct.category)
         return (
         <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <button onClick={() => setView('marketplace')} className="flex items-center gap-2 text-xs font-medium text-[#8B7355] hover:text-[#0F3D2E] mb-4">
+          <button onClick={() => setView('marketplace')} className="flex items-center gap-2 text-xs font-medium text-[#8B7355] dark:text-[#D4B98A] hover:text-[#0F3D2E] dark:hover:text-[#FFF8E7] mb-4">
             ← {ui.backToMarketplace}
           </button>
           <div className="grid lg:grid-cols-2 gap-8">
             <div className="space-y-4">
-              <div className="aspect-[4/5] rounded-[24px] overflow-hidden bg-[#FFF8E8] border border-[#C9A86A]/15">
+              <div
+                onClick={() => openZoomModal(selectedProduct, gallery, activeImageIdx)}
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+                  const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+                  setHoverPanPos({ x, y })
+                }}
+                onMouseLeave={() => setHoverPanPos(null)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    openZoomModal(selectedProduct, gallery, activeImageIdx)
+                  }
+                }}
+                aria-label={`${ui.inspectHighRes}: ${titleFor(selectedProduct)}`}
+                className="relative aspect-[4/5] rounded-[24px] overflow-hidden bg-[#FFF8E8] dark:bg-[#0B2219] border border-[#C9A86A]/20 cursor-zoom-in group"
+              >
                 <img
                   src={mainImg}
                   alt={titleFor(selectedProduct)}
                   onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE }}
-                  className="w-full h-full object-cover"
+                  style={
+                    hoverPanPos
+                      ? { transform: 'scale(1.32)', transformOrigin: `${hoverPanPos.x}% ${hoverPanPos.y}%` }
+                      : undefined
+                  }
+                  className="w-full h-full object-cover transition-transform duration-200 ease-out"
                 />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    openZoomModal(selectedProduct, gallery, activeImageIdx)
+                  }}
+                  onMouseEnter={() => {
+                    if (Date.now() - zoomClosedAt < 900) return
+                    setHoverZoomIntent({ product: selectedProduct, images: gallery, index: activeImageIdx })
+                  }}
+                  onMouseLeave={() => setHoverZoomIntent(null)}
+                  className="liquid-glass absolute bottom-4 end-4 z-10 px-3.5 py-2 rounded-full text-xs font-semibold text-[#0F3D2E] dark:text-[#FFF8E7] inline-flex items-center gap-1.5 shadow-lg hover:scale-105 transition"
+                >
+                  <ZoomIn size={14} className="text-[#C9A86A]" />
+                  <span>{ui.inspectHighRes}</span>
+                </button>
+                <span className="pointer-events-none absolute top-4 start-4 bg-[#0F3D2E]/85 text-[#FFF8E7] backdrop-blur-md text-[11px] font-medium px-3 py-1.5 rounded-full border border-[#C9A86A]/30 opacity-90 group-hover:opacity-100 transition">
+                  {ui.zoomHintShort}
+                </span>
               </div>
               {gallery.length > 1 && (
                 <div className="grid grid-cols-4 gap-3">
@@ -1331,10 +1467,10 @@ export default function App() {
                       key={`${img}-${i}`}
                       type="button"
                       onClick={() => setActiveImageIdx(i)}
-                      aria-label={`View image ${i + 1} of ${titleFor(selectedProduct)}`}
+                      aria-label={`${t.product.view} ${i + 1}`}
                       aria-pressed={activeImageIdx === i}
-                      className={`aspect-square rounded-2xl overflow-hidden bg-[#FFF8E8] border-2 transition ${
-                        activeImageIdx === i ? 'border-[#0F3D2E] ring-2 ring-[#C9A86A]/40' : 'border-[#C9A86A]/15 opacity-75 hover:opacity-100'
+                      className={`aspect-square rounded-2xl overflow-hidden bg-[#FFF8E8] dark:bg-[#0B2219] border-2 transition ${
+                        activeImageIdx === i ? 'border-[#0F3D2E] dark:border-[#C9A86A] ring-2 ring-[#C9A86A]/40' : 'border-[#C9A86A]/15 opacity-75 hover:opacity-100'
                       }`}
                     >
                       <img
@@ -1350,30 +1486,30 @@ export default function App() {
               )}
             </div>
             <div>
-              <div className="flex items-center gap-2 text-[11px] tracking-[0.14em] font-semibold text-[#C9A86A]">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] tracking-[0.14em] font-semibold text-[#C9A86A]">
                 <span className="bg-[#0F3D2E] text-[#C9A86A] px-2.5 py-1 rounded-full">{selectedProduct.origin}</span>
-                <span className="bg-[#FFF8E8] border border-[#C9A86A]/20 text-[#0F3D2E] px-2.5 py-1 rounded-full">{selectedProduct.category}</span>
+                <span className="bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/20 text-[#0F3D2E] dark:text-[#FFF8E7] px-2.5 py-1 rounded-full">{selectedProduct.category}</span>
                 {selectedProduct.badge && <span className="bg-[#C9A86A] text-[#0F3D2E] px-2.5 py-1 rounded-full">{selectedProduct.badge}</span>}
               </div>
               <h1 className="font-display text-3xl sm:text-4xl font-medium leading-tight mt-4">{titleFor(selectedProduct)}</h1>
               <div className="flex items-center gap-3 mt-3">
                 <div className="flex items-center gap-1 text-amber-500"><Star size={14} fill="currentColor" /><Star size={14} fill="currentColor" /><Star size={14} fill="currentColor" /><Star size={14} fill="currentColor" /><Star size={14} fill="currentColor" /></div>
-                <span className="text-xs text-[#8B7355]">4.9 (127 reviews) • {selectedProduct.stock} in stock</span>
+                <span className="text-xs text-[#8B7355] dark:text-[#D4B98A]">{ui.reviewsSummary} • {ui.inStockLabel(selectedProduct.stock)}</span>
               </div>
               <div className="mt-6 p-4 glass-card rounded-2xl">
                 <div className="flex items-baseline gap-3">
-                  <span className="font-display text-3xl font-semibold">{formatPrice(selectedProduct.price_thb, currency)}</span>
-                  <span className="text-sm text-[#8B7355] line-through">{formatPrice(selectedProduct.price_thb * 1.25, currency)}</span>
-                  <span className="bg-emerald-50 text-emerald-700 text-xs font-bold px-2 py-1 rounded-full">20% OFF</span>
+                  <span className="font-display text-3xl font-semibold tabular-nums">{formatPrice(selectedProduct.price_thb, currency)}</span>
+                  <span className="text-sm text-[#8B7355] dark:text-[#D4B98A] line-through tabular-nums">{formatPrice(selectedProduct.price_thb * 1.25, currency)}</span>
+                  <span className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/40 text-xs font-bold px-2 py-1 rounded-full">{ui.discountTag}</span>
                 </div>
-                <div className="text-xs text-[#8B7355] mt-1 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" /> {ui.taxSynced} • {currencies[currency].name}
+                <div className="text-xs text-[#8B7355] dark:text-[#D4B98A] mt-1 flex items-center gap-2">
+                  {ui.taxSynced} • {currencies[currency].name}
                 </div>
                 <div className="mt-3 flex items-center gap-2 text-xs bg-[#0F3D2E] text-[#C9A86A] rounded-full px-3 py-2 w-fit">
                   <Leaf size={12} /> {formatPrice(Math.round(selectedProduct.price_thb * 0.03), currency)} {ui.goesToFund}
                 </div>
               </div>
-              <SafeRichText html={descFor(selectedProduct)} className="text-sm leading-7 text-[#0F3D2E]/80 mt-6" />
+              <SafeRichText html={descFor(selectedProduct)} className="text-sm leading-7 text-[#0F3D2E]/85 dark:text-[#FFF8E7]/85 mt-6" />
 
               <div className="mt-6 space-y-3">
                 <div className="flex flex-col sm:flex-row gap-3">
@@ -1381,7 +1517,7 @@ export default function App() {
                     type="button"
                     onClick={() => addToBag(selectedProduct)}
                     disabled={selectedProduct.stock === 0}
-                    className="liquid-pill flex-1 bg-[#0F3D2E] text-white rounded-full py-4 px-6 font-semibold text-sm tracking-wide hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg flex items-center justify-center gap-2"
+                    className="liquid-pill flex-1 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full py-4 px-6 font-semibold text-sm tracking-wide hover:bg-[#1A5C45] disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg flex items-center justify-center gap-2"
                   >
                     <ShoppingBag size={18} /> {selectedProduct.stock === 0 ? t.product.soldOut : `${t.product.addToBag} — ${formatPrice(selectedProduct.price_thb, currency)}`}
                   </button>
@@ -1391,19 +1527,19 @@ export default function App() {
                     aria-pressed={isInWishlist(selectedProduct.id)}
                     aria-label={
                       isInWishlist(selectedProduct.id)
-                        ? `Remove ${titleFor(selectedProduct)} from wishlist`
-                        : `Save ${titleFor(selectedProduct)} to wishlist`
+                        ? `${ui.savedToWishlist}: ${titleFor(selectedProduct)}`
+                        : `${ui.saveToWishlist}: ${titleFor(selectedProduct)}`
                     }
                     className={`liquid-pill rounded-full px-6 py-4 font-semibold text-sm border transition flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
                       isInWishlist(selectedProduct.id)
-                        ? 'bg-[#FFF8E8] border-[#C9A86A] text-[#0F3D2E] shadow-sm'
-                        : 'bg-white border-[#C9A86A]/35 text-[#0F3D2E] hover:bg-[#FFF8E8]'
+                        ? 'bg-[#FFF8E8] dark:bg-[#133628] border-[#C9A86A] text-[#0F3D2E] dark:text-[#FFF8E7] shadow-sm'
+                        : 'bg-white dark:bg-[#103024] border-[#C9A86A]/35 text-[#0F3D2E] dark:text-[#FFF8E7] hover:bg-[#FFF8E8] dark:hover:bg-[#164232]'
                     }`}
                   >
                     <Heart
                       size={18}
                       fill={isInWishlist(selectedProduct.id) ? '#C9A86A' : 'none'}
-                      className={isInWishlist(selectedProduct.id) ? 'text-[#C9A86A]' : 'text-[#0F3D2E]'}
+                      className={isInWishlist(selectedProduct.id) ? 'text-[#C9A86A]' : 'text-[#0F3D2E] dark:text-[#FFF8E7]'}
                     />
                     <span>
                       {isInWishlist(selectedProduct.id) ? ui.savedToWishlist : ui.saveToWishlist}
@@ -1411,14 +1547,14 @@ export default function App() {
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-[11px] text-center">
-                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><Truck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.freeShippingLabel}</div><div className="text-[#8B7355]">2-4 days</div></div>
-                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><RotateCcw size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.freeReturns}</div><div className="text-[#8B7355]">30 days</div></div>
-                  <div className="bg-white border border-[#C9A86A]/15 rounded-2xl p-3"><ShieldCheck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">Authentic</div><div className="text-[#8B7355]">Verified</div></div>
+                  <div className="bg-white dark:bg-[#103024] border border-[#C9A86A]/20 rounded-2xl p-3"><Truck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.freeShippingLabel}</div><div className="text-[#8B7355] dark:text-[#D4B98A]">{ui.deliveryDays}</div></div>
+                  <div className="bg-white dark:bg-[#103024] border border-[#C9A86A]/20 rounded-2xl p-3"><RotateCcw size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.freeReturns}</div><div className="text-[#8B7355] dark:text-[#D4B98A]">{ui.returnDays}</div></div>
+                  <div className="bg-white dark:bg-[#103024] border border-[#C9A86A]/20 rounded-2xl p-3"><ShieldCheck size={16} className="mx-auto text-[#C9A86A]" /><div className="font-semibold mt-1">{ui.authenticLabel}</div><div className="text-[#8B7355] dark:text-[#D4B98A]">{ui.verifiedLabel}</div></div>
                 </div>
                 <div className="liquid-glass rounded-2xl p-4 flex items-start gap-3">
                   <Info size={16} className="text-[#C9A86A] mt-0.5 shrink-0" />
-                  <div className="text-xs leading-5 text-[#0F3D2E]/70">
-                    <span className="font-semibold text-[#0F3D2E]">Shopify Checkout:</span> {ui.shopifyNote}
+                  <div className="text-xs leading-5 text-[#0F3D2E]/80 dark:text-[#FFF8E7]/80">
+                    <span className="font-semibold text-[#0F3D2E] dark:text-[#FFF8E7]">{ui.shopifyCheckoutLabel}</span> {ui.shopifyNote}
                   </div>
                 </div>
               </div>
@@ -1465,24 +1601,24 @@ export default function App() {
         <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="text-center max-w-3xl mx-auto">
             <div className="inline-flex items-center gap-2 bg-[#0F3D2E] text-[#C9A86A] rounded-full px-4 py-1.5 text-[11px] tracking-[0.16em] font-semibold">
-              <Leaf size={12} /> LIVE CONSERVATION LEDGER
+              <Leaf size={12} /> {ui.liveLedgerTag}
             </div>
             <h1 className="font-display text-4xl sm:text-5xl font-light mt-4">{t.impact.title}</h1>
-            <p className="text-sm text-[#8B7355] mt-3 leading-6">{t.impact.subtitle}</p>
+            <p className="text-sm text-[#8B7355] dark:text-[#D4B98A] mt-3 leading-6">{t.impact.subtitle}</p>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
             {[
               { label: t.impact.totalDonated, value: impact ? `${(impact.totalDonated || 0).toLocaleString()} THB` : '—', sub: `≈ ${impact ? formatPrice(impact.totalDonated || 0, currency) : '—'}`, icon: Heart, color: '#C9A86A' },
-              { label: t.impact.leopards, value: impact?.leopardsProtected || '—', sub: 'Across 3 reserves', icon: Award, color: '#0F3D2E' },
-              { label: t.impact.hectares, value: impact?.hectaresProtected?.toLocaleString() || '—', sub: 'Protected habitat', icon: MapPin, color: '#1A5C45' },
-              { label: t.impact.ateliers, value: '47', sub: 'Fair-wage partners', icon: Users, color: '#8B5A2B' },
+              { label: t.impact.leopards, value: impact?.leopardsProtected || '—', sub: ui.acrossReserves, icon: Award, color: '#0F3D2E' },
+              { label: t.impact.hectares, value: impact?.hectaresProtected?.toLocaleString() || '—', sub: ui.protectedHabitat, icon: MapPin, color: '#1A5C45' },
+              { label: t.impact.ateliers, value: '47', sub: ui.fairWagePartners, icon: Users, color: '#8B5A2B' },
             ].map(stat => (
               <div key={stat.label} className="glass-card rounded-[20px] p-5">
-                <div className="w-10 h-10 rounded-full flex items-center justify-center" style={{ background: `${stat.color}15`, color: stat.color }}><stat.icon size={18} /></div>
-                <div className="font-display text-2xl font-semibold mt-4">{stat.value}</div>
+                <div className="w-10 h-10 rounded-full flex items-center justify-center bg-[#C9A86A]/15 text-[#C9A86A]"><stat.icon size={18} /></div>
+                <div className="font-display text-2xl font-semibold mt-4 tabular-nums">{stat.value}</div>
                 <div className="text-xs font-semibold tracking-wide mt-1">{stat.label}</div>
-                <div className="text-[11px] text-[#8B7355] mt-1">{stat.sub}</div>
+                <div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A] mt-1">{stat.sub}</div>
               </div>
             ))}
           </div>
@@ -1496,14 +1632,14 @@ export default function App() {
                   return (
                     <div key={`${d.date}-${i}`} className="flex-1 flex flex-col items-center gap-1">
                       <div className="w-full rounded-t-lg bg-gradient-to-t from-[#0F3D2E] to-[#C9A86A] transition-all hover:opacity-80" style={{ height: `${h}%`, minHeight: 8 }} title={`${d.date}: ${d.amount} THB`} />
-                      <span className="text-[8px] text-[#8B7355] hidden sm:block truncate w-full text-center">{d.date.slice(5)}</span>
+                      <span className="text-[8px] text-[#8B7355] dark:text-[#D4B98A] hidden sm:block truncate w-full text-center">{d.date.slice(5)}</span>
                     </div>
                   )
                 })}
               </div>
-              <div className="mt-4 flex items-center gap-4 text-[11px] text-[#8B7355]">
-                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#0F3D2E]" /> Donations</span>
-                <span className="flex items-center gap-1"><Clock size={12} /> Updated live via Ledger</span>
+              <div className="mt-4 flex items-center gap-4 text-[11px] text-[#8B7355] dark:text-[#D4B98A]">
+                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#0F3D2E] dark:bg-[#C9A86A]" /> {ui.donationsLabel}</span>
+                <span className="flex items-center gap-1"><Clock size={12} /> {ui.updatedLiveLedger}</span>
               </div>
             </div>
 
@@ -1514,7 +1650,7 @@ export default function App() {
                   {byCountrySeries.slice(0, 5).map(c => (
                     <div key={c.country} className="flex items-center justify-between">
                       <span className="text-sm">{c.country}</span>
-                      <span className="text-xs font-semibold bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-2.5 py-1 tabular-nums">{c.amount.toLocaleString()} THB</span>
+                      <span className="text-xs font-semibold bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/20 rounded-full px-2.5 py-1 tabular-nums">{c.amount.toLocaleString()} THB</span>
                     </div>
                   ))}
                 </div>
@@ -1524,8 +1660,8 @@ export default function App() {
                 <div className="mt-4 space-y-3">
                   {byCategorySeries.slice(0, 5).map(c => (
                     <div key={c.category} className="flex items-center justify-between">
-                      <span className="text-sm capitalize">{c.category}</span>
-                      <span className="text-xs font-semibold bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-2.5 py-1 tabular-nums">{c.amount.toLocaleString()} THB</span>
+                      <span className="text-sm capitalize">{isCategorySlug(c.category) ? t.categories[c.category] : c.category}</span>
+                      <span className="text-xs font-semibold bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/20 rounded-full px-2.5 py-1 tabular-nums">{c.amount.toLocaleString()} THB</span>
                     </div>
                   ))}
                 </div>
@@ -1537,12 +1673,12 @@ export default function App() {
             <h3 className="font-semibold flex items-center gap-2"><Zap size={16} className="text-[#C9A86A]" /> {ui.recentContributions}</h3>
             <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {recentSeries.map(r => (
-                <div key={r.id || r.orderId} className="bg-white rounded-2xl p-4 border border-[#C9A86A]/10 flex items-center justify-between">
+                <div key={r.id || r.orderId} className="bg-white dark:bg-[#103024] rounded-2xl p-4 border border-[#C9A86A]/15 flex items-center justify-between">
                   <div>
-                    <div className="text-xs font-semibold">{r.country} • {r.category}</div>
-                    <div className="text-[11px] text-[#8B7355]">{new Date(r.created_at).toLocaleDateString()} • Verified ✓</div>
+                    <div className="text-xs font-semibold">{r.country} • {isCategorySlug(r.category) ? t.categories[r.category] : r.category}</div>
+                    <div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A]">{new Date(r.created_at).toLocaleDateString()} • {ui.verifiedLabel} ✓</div>
                   </div>
-                  <span className="text-sm font-bold text-emerald-700 tabular-nums">+{r.amount_thb} THB</span>
+                  <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">+{r.amount_thb} THB</span>
                 </div>
               ))}
             </div>
@@ -1559,26 +1695,26 @@ export default function App() {
             <div className="relative flex flex-col lg:flex-row items-start justify-between gap-6">
               <div>
                 <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/15 rounded-full px-3 py-1.5 text-[11px] tracking-[0.14em] font-semibold">
-                  <Sparkles size={12} className="text-[#C9A86A]" /> PETITE ROSETTE • AGES 6-12
+                  <Sparkles size={12} className="text-[#C9A86A]" /> {kidsUi.eyebrow}
                 </div>
                 <h1 className="font-display text-4xl font-light mt-4">{t.kids.title}</h1>
-                <p className="text-white/70 text-sm mt-2 max-w-xl">{t.kids.subtitle}</p>
-                <div className="flex items-center gap-3 mt-4">
-                  <span className="bg-[#C9A86A] text-[#0F3D2E] rounded-full px-3 py-1.5 text-xs font-bold flex items-center gap-1"><Trophy size={12} /> {kidsProgress.score} pts</span>
-                  <span className="bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs font-medium">Level {explorerLevel} Explorer</span>
+                <p className="text-white/75 text-sm mt-2 max-w-xl">{t.kids.subtitle}</p>
+                <div className="flex flex-wrap items-center gap-3 mt-4">
+                  <span className="bg-[#C9A86A] text-[#0F3D2E] rounded-full px-3 py-1.5 text-xs font-bold flex items-center gap-1 tabular-nums"><Trophy size={12} /> {kidsProgress.score} {kidsUi.ptsSuffix}</span>
+                  <span className="bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-xs font-medium">{kidsUi.explorerLevelPill(explorerLevel)}</span>
                 </div>
               </div>
-              <img src={LEOPARD_STUDIO_IMAGES.kids} alt="Petite Rosette Leopard Safari" className="w-full lg:w-72 h-48 object-cover rounded-[20px] border-2 border-white/20" />
+              <img src={LEOPARD_STUDIO_IMAGES.kids} alt={t.kids.title} className="w-full lg:w-72 h-48 object-cover rounded-[20px] border-2 border-white/20" />
             </div>
           </div>
 
-          <div className="flex gap-2 mt-6 bg-white rounded-full p-1.5 w-fit border border-[#C9A86A]/15">
+          <div className="flex flex-wrap gap-2 mt-6 bg-white dark:bg-[#0D281E] rounded-full p-1.5 w-fit max-w-full border border-[#C9A86A]/20">
             {([
               { id: 'quiz', label: t.kids.quiz, icon: BookOpen },
               { id: 'badges', label: t.kids.badges, icon: Award },
               { id: 'missions', label: t.kids.missions, icon: Target },
             ] as const).map(tab => (
-              <button key={tab.id} onClick={() => setKidsTab(tab.id)} className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold transition ${kidsTab === tab.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/60 hover:text-[#0F3D2E]'}`}>
+              <button key={tab.id} onClick={() => setKidsTab(tab.id)} className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold transition ${kidsTab === tab.id ? 'bg-[#0F3D2E] text-white shadow-md' : 'text-[#0F3D2E]/70 dark:text-[#D4B98A] hover:text-[#0F3D2E] dark:hover:text-[#FFF8E7]'}`}>
                 <tab.icon size={14} /> {tab.label}
               </button>
             ))}
@@ -1587,9 +1723,9 @@ export default function App() {
           {kidsTab === 'quiz' && (
             <div className="mt-6 grid lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 glass-card rounded-[24px] p-6 sm:p-8">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] tracking-[0.14em] font-bold text-[#C9A86A]">QUESTION {(quizIdx % activeQuizzes.length) + 1} / {activeQuizzes.length} • {currentQuiz.points} PTS</span>
-                  <span className="text-xs bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-3 py-1">Score: {kidsProgress.score}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] tracking-[0.14em] font-bold text-[#C9A86A]">{kidsUi.questionBanner((quizIdx % activeQuizzes.length) + 1, activeQuizzes.length, currentQuiz.points)}</span>
+                  <span className="text-xs bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/25 rounded-full px-3 py-1 tabular-nums">{kidsUi.scoreLabel}: {kidsProgress.score}</span>
                 </div>
                 <h3 className="font-display text-xl font-medium mt-4">{currentQuiz.question}</h3>
                 <div className="grid gap-3 mt-6">
@@ -1611,35 +1747,38 @@ export default function App() {
                             }))
                           }
                         }}
-                        className={`text-left p-4 rounded-2xl border-2 flex items-center justify-between transition ${!showResult ? 'bg-white border-[#C9A86A]/15 hover:border-[#C9A86A] hover:bg-[#FFFBF0]' : isCorrect ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : isSelected ? 'bg-red-50 border-red-400 text-red-700' : 'bg-white border-[#C9A86A]/10 opacity-60'}`}
+                        className={`text-start p-4 rounded-2xl border-2 flex items-center justify-between transition ${!showResult ? 'bg-white dark:bg-[#103024] border-[#C9A86A]/20 hover:border-[#C9A86A] hover:bg-[#FFFBF0] dark:hover:bg-[#164232]' : isCorrect ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-800 dark:text-emerald-200' : isSelected ? 'bg-red-50 dark:bg-red-950/60 border-red-400 text-red-700 dark:text-red-200' : 'bg-white dark:bg-[#103024] border-[#C9A86A]/15 opacity-60'}`}
                       >
                         <span className="text-sm font-medium">{opt}</span>
-                        {showResult && isCorrect && <Check size={18} className="text-emerald-600" />}
-                        {showResult && isSelected && !isCorrect && <X size={18} className="text-red-500" />}
+                        {showResult && isCorrect && <Check size={18} className="text-emerald-600 dark:text-emerald-300 shrink-0" />}
+                        {showResult && isSelected && !isCorrect && <X size={18} className="text-red-500 dark:text-red-300 shrink-0" />}
                       </button>
                     )
                   })}
                 </div>
                 {quizAnswered !== null && (
-                  <div className="mt-4 bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-2xl p-4">
-                    <p className="text-xs font-semibold text-[#0F3D2E]">{quizAnswered === currentQuiz.correct_index ? '✓ Correct!' : '✗ Not quite'} — {currentQuiz.explanation}</p>
-                    <button onClick={() => { setQuizIdx(i => i + 1); setQuizAnswered(null) }} className="mt-3 bg-[#0F3D2E] text-white px-5 py-2 rounded-full text-xs font-semibold">Next Question →</button>
+                  <div className="mt-4 bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/25 rounded-2xl p-4">
+                    <p className="text-xs font-semibold text-[#0F3D2E] dark:text-[#FFF8E7]">{quizAnswered === currentQuiz.correct_index ? kidsUi.correctFeedback : kidsUi.wrongFeedback} — {currentQuiz.explanation}</p>
+                    <button onClick={() => { setQuizIdx(i => i + 1); setQuizAnswered(null) }} className="mt-3 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 px-5 py-2 rounded-full text-xs font-semibold">{kidsUi.nextQuestion}</button>
                   </div>
                 )}
               </div>
-              <div className="glass rounded-[24px] p-6 bg-gradient-to-br from-[#FFF8E8] to-white border border-[#C9A86A]/20">
-                <h4 className="font-semibold flex items-center gap-2"><Trophy size={16} className="text-[#C9A86A]" /> Your Progress</h4>
+              <div className="glass rounded-[24px] p-6 bg-gradient-to-br from-[#FFF8E8] to-white dark:from-[#0D281E] dark:to-[#081C14] border border-[#C9A86A]/20">
+                <h4 className="font-semibold flex items-center gap-2"><Trophy size={16} className="text-[#C9A86A]" /> {kidsUi.yourProgress}</h4>
                 <div className="mt-4 space-y-3">
-                  <div className="flex justify-between text-xs"><span>Explorer Level</span><span className="font-bold">{explorerLevel} / 5</span></div>
+                  <div className="flex justify-between text-xs"><span>{kidsUi.explorerLevelLabel}</span><span className="font-bold tabular-nums">{explorerLevel} / 5</span></div>
                   <div className="h-2 bg-[#C9A86A]/20 rounded-full overflow-hidden"><div className="h-full bg-[#C9A86A] rounded-full transition-all" style={{ width: `${Math.min(100, explorerLevel * 20)}%` }} /></div>
                   <div className="grid grid-cols-3 gap-2 pt-2">
-                    {kidsBadges.slice(0, 3).map(b => (
-                      <div key={b.id} className={`bg-white border rounded-2xl p-3 text-center text-xl ${isBadgeEarned(b) ? 'border-[#C9A86A]' : 'border-[#C9A86A]/15 opacity-50'}`} title={b.name}>
-                        {b.icon}
-                      </div>
-                    ))}
+                    {kidsBadges.slice(0, 3).map(rawBadge => {
+                      const b = getLocalizedBadge(rawBadge, lang)
+                      return (
+                        <div key={b.id} className={`bg-white dark:bg-[#103024] border rounded-2xl p-3 text-center text-xl ${isBadgeEarned(rawBadge) ? 'border-[#C9A86A]' : 'border-[#C9A86A]/15 opacity-50'}`} title={b.name}>
+                          {b.icon}
+                        </div>
+                      )
+                    })}
                   </div>
-                  <button onClick={() => setKidsTab('badges')} className="w-full mt-2 bg-white border border-[#C9A86A]/20 rounded-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2"><Award size={14} /> View Badges ({kidsBadges.filter(isBadgeEarned).length}/{kidsBadges.length})</button>
+                  <button onClick={() => setKidsTab('badges')} className="w-full mt-2 bg-white dark:bg-[#103024] border border-[#C9A86A]/25 rounded-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2"><Award size={14} className="text-[#C9A86A]" /> {kidsUi.viewBadgesBtn(kidsBadges.filter(isBadgeEarned).length, kidsBadges.length)}</button>
                 </div>
               </div>
             </div>
@@ -1647,15 +1786,16 @@ export default function App() {
 
           {kidsTab === 'badges' && (
             <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-              {kidsBadges.map(b => {
-                const earned = isBadgeEarned(b)
+              {kidsBadges.map(rawBadge => {
+                const b = getLocalizedBadge(rawBadge, lang)
+                const earned = isBadgeEarned(rawBadge)
                 return (
-                  <div key={b.id} className={`rounded-[20px] p-5 border-2 text-center ${earned ? 'bg-white border-[#C9A86A] shadow-md' : 'bg-white/60 border-[#C9A86A]/15 opacity-70'}`}>
+                  <div key={b.id} className={`rounded-[20px] p-5 border-2 text-center ${earned ? 'bg-white dark:bg-[#103024] border-[#C9A86A] shadow-md' : 'bg-white/60 dark:bg-[#0B2219]/70 border-[#C9A86A]/15 opacity-75'}`}>
                     <div className="text-3xl">{b.icon}</div>
                     <div className="font-semibold text-sm mt-2">{b.name}</div>
-                    <div className={`text-[10px] font-bold tracking-widest mt-1 px-2 py-0.5 rounded-full inline-block ${b.rarity === 'Legendary' ? 'bg-amber-500 text-white' : b.rarity === 'Epic' ? 'bg-purple-500 text-white' : b.rarity === 'Rare' ? 'bg-blue-500 text-white' : 'bg-[#C9A86A] text-white'}`}>{b.rarity}</div>
-                    <div className="text-[11px] text-[#8B7355] mt-2">{b.desc}</div>
-                    {earned && <div className="mt-3 text-[11px] font-bold text-emerald-600 flex items-center justify-center gap-1"><Check size={12} /> Earned</div>}
+                    <div className={`text-[10px] font-bold tracking-widest mt-1 px-2 py-0.5 rounded-full inline-block ${b.rarity === 'Legendary' ? 'bg-amber-500 text-white' : b.rarity === 'Epic' ? 'bg-purple-500 text-white' : b.rarity === 'Rare' ? 'bg-blue-500 text-white' : 'bg-[#C9A86A] text-[#0F3D2E]'}`}>{kidsUi.rarities[b.rarity]}</div>
+                    <div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A] mt-2">{b.desc}</div>
+                    {earned && <div className="mt-3 text-[11px] font-bold text-emerald-600 dark:text-emerald-300 flex items-center justify-center gap-1"><Check size={12} /> {kidsUi.earnedTag}</div>}
                   </div>
                 )
               })}
@@ -1664,31 +1804,32 @@ export default function App() {
 
           {kidsTab === 'missions' && (
             <div className="mt-6 grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {kidsMissions.map(m => {
-                const completed = kidsProgress.completedMissionIds.includes(m.id) || m.progress >= 100
-                const pct = completed ? 100 : m.progress
+              {kidsMissions.map(rawMission => {
+                const m = getLocalizedMission(rawMission, lang)
+                const completed = kidsProgress.completedMissionIds.includes(rawMission.id) || rawMission.progress >= 100
+                const pct = completed ? 100 : rawMission.progress
                 return (
                   <div key={m.id} className="glass-card rounded-[20px] p-6 flex flex-col justify-between">
                     <div>
                       <div className="text-2xl">{m.icon}</div>
                       <h4 className="font-semibold mt-2">{m.title}</h4>
-                      <p className="text-xs text-[#8B7355] mt-1">{m.desc}</p>
+                      <p className="text-xs text-[#8B7355] dark:text-[#D4B98A] mt-1">{m.desc}</p>
                       <div className="mt-4">
-                        <div className="flex justify-between text-[11px] font-medium"><span>Progress</span><span>{pct}%</span></div>
-                        <div className="h-2 bg-[#C9A86A]/15 rounded-full overflow-hidden mt-1"><div className="h-full bg-[#0F3D2E] rounded-full transition-all" style={{ width: `${pct}%` }} /></div>
+                        <div className="flex justify-between text-[11px] font-medium"><span>{kidsUi.progressLabel}</span><span className="tabular-nums">{pct}%</span></div>
+                        <div className="h-2 bg-[#C9A86A]/15 rounded-full overflow-hidden mt-1"><div className="h-full bg-[#0F3D2E] dark:bg-[#C9A86A] rounded-full transition-all" style={{ width: `${pct}%` }} /></div>
                       </div>
                     </div>
                     <div className="mt-4 flex items-center justify-between gap-2">
-                      <div className="text-[11px] bg-[#FFF8E8] border border-[#C9A86A]/15 rounded-full px-3 py-1.5 inline-flex items-center gap-1"><Gift size={12} className="text-[#C9A86A]" /> {m.reward}</div>
+                      <div className="text-[11px] bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/20 rounded-full px-3 py-1.5 inline-flex items-center gap-1"><Gift size={12} className="text-[#C9A86A]" /> {m.reward}</div>
                       {completed ? (
-                        <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1"><Check size={12} /> Completed</span>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1"><Check size={12} /> {kidsUi.completedTag}</span>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => completeMission(m)}
-                          className="bg-[#0F3D2E] text-white rounded-full px-3.5 py-1.5 text-[11px] font-semibold hover:bg-[#1A5C45] transition"
+                          onClick={() => completeMission(rawMission)}
+                          className="bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full px-3.5 py-1.5 text-[11px] font-semibold hover:bg-[#1A5C45] transition"
                         >
-                          Complete Mission
+                          {kidsUi.completeMissionBtn}
                         </button>
                       )}
                     </div>
@@ -1705,30 +1846,30 @@ export default function App() {
         <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="grid lg:grid-cols-2 gap-8 items-center">
             <div>
-              <div className="inline-flex items-center gap-2 bg-[#FFF8E8] border border-[#C9A86A]/20 rounded-full px-3 py-1.5 text-[11px] tracking-[0.14em] font-semibold">MAISON ROSETTE • EST. 2019</div>
-              <h1 className="font-display text-4xl sm:text-5xl font-light leading-tight mt-4">Luxury with<br /><span className="italic text-[#C9A86A]">Purpose</span></h1>
-              <p className="text-sm leading-7 text-[#0F3D2E]/70 mt-4">
+              <div className="inline-flex items-center gap-2 bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/25 rounded-full px-3 py-1.5 text-[11px] tracking-[0.14em] font-semibold">{ui.maisonEstTag}</div>
+              <h1 className="font-display text-4xl sm:text-5xl font-light leading-tight mt-4">{ui.aboutHeadingMain}<br /><span className="italic text-[#C9A86A]">{ui.aboutHeadingAccent}</span></h1>
+              <p className="text-sm leading-7 text-[#0F3D2E]/80 dark:text-[#FFF8E7]/80 mt-4">
                 {ui.aboutStory}
               </p>
               <div className="grid grid-cols-3 gap-4 mt-8">
                 {[
-                  { v: '47', l: 'Ateliers' },
-                  { v: '18', l: 'Countries' },
-                  { v: '100%', l: 'Sustainable' },
+                  { v: '47', l: ui.ateliersLabel },
+                  { v: '18', l: ui.countriesLabel },
+                  { v: '100%', l: ui.sustainableLabel },
                 ].map(s => (
-                  <div key={s.l} className="text-center bg-white border border-[#C9A86A]/15 rounded-2xl p-4">
-                    <div className="font-display text-2xl font-semibold text-[#0F3D2E]">{s.v}</div>
-                    <div className="text-[11px] tracking-widest text-[#8B7355] font-medium">{s.l}</div>
+                  <div key={s.l} className="text-center bg-white dark:bg-[#103024] border border-[#C9A86A]/20 rounded-2xl p-4">
+                    <div className="font-display text-2xl font-semibold text-[#0F3D2E] dark:text-[#FFF8E7] tabular-nums">{s.v}</div>
+                    <div className="text-[11px] tracking-widest text-[#8B7355] dark:text-[#D4B98A] font-medium">{s.l}</div>
                   </div>
                 ))}
               </div>
             </div>
             <div className="relative">
-              <img src={LEOPARD_STUDIO_IMAGES.bags} alt="Maison Rosette Leopard Atelier" className="rounded-[24px] w-full aspect-[4/3] object-cover border border-[#C9A86A]/15" />
-              <div className="absolute bottom-4 left-4 right-4 liquid-glass rounded-2xl p-4 flex items-center gap-3">
+              <img src={LEOPARD_STUDIO_IMAGES.bags} alt="Maison Rosette Leopard Atelier" className="rounded-[24px] w-full aspect-[4/3] object-cover border border-[#C9A86A]/20" />
+              <div className="absolute bottom-4 start-4 end-4 liquid-glass rounded-2xl p-4 flex items-center gap-3">
                 <img src="/images/logo.png" alt="" className="w-10 h-10 rounded-full object-cover" />
-                <div><div className="text-xs font-bold">Maison Rosette</div><div className="text-[11px] text-[#8B7355]">Bangkok • Paris • Milan</div></div>
-                <span className="ml-auto bg-[#0F3D2E] text-white text-[10px] px-3 py-1 rounded-full font-semibold">VERIFIED</span>
+                <div><div className="text-xs font-bold">Maison Rosette</div><div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A]">Bangkok • Paris • Milan</div></div>
+                <span className="ms-auto bg-[#0F3D2E] text-white text-[10px] px-3 py-1 rounded-full font-semibold">{ui.verifiedCaps}</span>
               </div>
             </div>
           </div>
@@ -1750,26 +1891,53 @@ export default function App() {
         />
       )}
 
+      {/* HIGH-RESOLUTION PRODUCT ZOOM MODAL */}
+      {zoomState.open && zoomState.product && (
+        <ProductZoomModal
+          isOpen={zoomState.open}
+          images={zoomState.images}
+          initialIndex={zoomState.index}
+          title={titleFor(zoomState.product)}
+          origin={zoomState.product.origin}
+          priceFormatted={formatPrice(zoomState.product.price_thb, currency)}
+          addToBagLabel={zoomState.product.stock === 0 ? t.product.soldOut : t.product.addToBag}
+          outOfStock={zoomState.product.stock === 0}
+          lang={lang}
+          onClose={closeZoomModal}
+          onAddToBag={() => {
+            if (zoomState.product) addToBag(zoomState.product)
+          }}
+          onIndexChange={(idx) => {
+            if (selectedProduct && zoomState.product?.id === selectedProduct.id) {
+              setActiveImageIdx(idx)
+            }
+            if (duoProduct && zoomState.product?.id === duoProduct.id) {
+              setDuoImageIdx(idx)
+            }
+          }}
+        />
+      )}
+
       {/* CART DRAWER - Shopify Checkout Flow */}
       {cartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-[#0F3D2E]/30 backdrop-blur-sm" onClick={closeCartDrawer} aria-hidden="true" />
-          <div className="relative w-full max-w-[440px] bg-[#FFFBF0] h-full shadow-2xl flex flex-col animate-in slide-in-from-right">
-            <div className="flex items-center justify-between p-5 border-b border-[#C9A86A]/15">
+          <div className="absolute inset-0 bg-[#0F3D2E]/35 dark:bg-black/60 backdrop-blur-sm" onClick={closeCartDrawer} aria-hidden="true" />
+          <div className="relative w-full max-w-[440px] bg-[#FFFBF0] dark:bg-[#081C14] text-[#0F3D2E] dark:text-[#FFF8E7] h-full shadow-2xl flex flex-col animate-in slide-in-from-right border-s border-[#C9A86A]/20">
+            <div className="flex items-center justify-between p-5 border-b border-[#C9A86A]/20">
               <h2 className="font-display text-xl font-semibold flex items-center gap-2">
-                <ShoppingBag size={18} className="text-[#C9A86A]" /> {t.cart.title} <span className="bg-[#0F3D2E] text-white text-xs px-2 py-0.5 rounded-full">{cartCount}</span>
+                <ShoppingBag size={18} className="text-[#C9A86A]" /> {t.cart.title} <span className="bg-[#0F3D2E] text-white text-xs px-2 py-0.5 rounded-full tabular-nums">{cartCount}</span>
               </h2>
-              <button onClick={closeCartDrawer} className="w-8 h-8 rounded-full bg-white border border-[#C9A86A]/20 flex items-center justify-center hover:bg-[#FFF8E8]" aria-label="Close cart"><X size={16} /></button>
+              <button onClick={closeCartDrawer} className="w-8 h-8 rounded-full bg-white dark:bg-[#103024] border border-[#C9A86A]/25 flex items-center justify-center hover:bg-[#FFF8E8] dark:hover:bg-[#164232]" aria-label="Close cart"><X size={16} /></button>
             </div>
 
             {checkoutStep === 'success' && lastConfirmedOrder ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center"><Check size={28} className="text-emerald-600" /></div>
+                <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/70 flex items-center justify-center"><Check size={28} className="text-emerald-600 dark:text-emerald-300" /></div>
                 <h3 className="font-display text-2xl font-semibold mt-4">{ui.thankYou}</h3>
-                <p className="text-sm text-[#8B7355] mt-2 leading-6">{ui.orderConfirmedDesc}</p>
-                <div className="mt-6 bg-white border border-[#C9A86A]/15 rounded-2xl p-4 w-full text-left text-xs space-y-2">
-                  <div className="flex justify-between"><span className="text-[#8B7355]">Order</span><span className="font-semibold tabular-nums">#{lastConfirmedOrder.id.slice(0, 12)}</span></div>
-                  <div className="flex justify-between"><span className="text-[#8B7355]">{t.cart.donation}</span><span className="font-semibold text-emerald-700 tabular-nums">{formatPrice(lastConfirmedOrder.donation_thb, currency)}</span></div>
+                <p className="text-sm text-[#8B7355] dark:text-[#D4B98A] mt-2 leading-6">{ui.orderConfirmedDesc}</p>
+                <div className="mt-6 bg-white dark:bg-[#103024] border border-[#C9A86A]/20 rounded-2xl p-4 w-full text-start text-xs space-y-2">
+                  <div className="flex justify-between"><span className="text-[#8B7355] dark:text-[#D4B98A]">{ui.orderLabel}</span><span className="font-semibold tabular-nums">#{lastConfirmedOrder.id.slice(0, 12)}</span></div>
+                  <div className="flex justify-between"><span className="text-[#8B7355] dark:text-[#D4B98A]">{t.cart.donation}</span><span className="font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">{formatPrice(lastConfirmedOrder.donation_thb, currency)}</span></div>
                   <div className="flex justify-between font-bold border-t border-[#C9A86A]/15 pt-2"><span>{t.cart.total}</span><span className="tabular-nums">{formatPrice(lastConfirmedOrder.total_thb, currency)}</span></div>
                 </div>
                 <div className="mt-5 w-full space-y-2.5">
@@ -1778,50 +1946,50 @@ export default function App() {
                       href={shopifyCheckoutUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md"
+                      className="w-full bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full py-3 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md"
                     >
-                      Continue to Shopify Checkout <ArrowUpRight size={15} />
+                      {ui.continueShopifyCheckout} <ArrowUpRight size={15} />
                     </a>
                   )}
                   <button
                     type="button"
                     onClick={() => void generateReceiptPDF(lastConfirmedOrder, lang)}
-                    className="w-full bg-white border border-[#C9A86A]/40 text-[#0F3D2E] rounded-full py-2.5 font-semibold text-xs hover:bg-[#FFF8E8] transition flex items-center justify-center gap-2"
+                    className="w-full bg-white dark:bg-[#103024] border border-[#C9A86A]/40 text-[#0F3D2E] dark:text-[#FFF8E7] rounded-full py-2.5 font-semibold text-xs hover:bg-[#FFF8E8] dark:hover:bg-[#164232] transition flex items-center justify-center gap-2"
                   >
-                    <Receipt size={14} className="text-[#C9A86A]" /> Download PDF Receipt
+                    <Receipt size={14} className="text-[#C9A86A]" /> {ui.downloadPdfReceipt}
                   </button>
                   <button
                     type="button"
                     onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setShopifyCheckoutUrl(null); setView('orders') }}
                     className="w-full bg-[#C9A86A] text-[#0F3D2E] rounded-full py-3 font-semibold text-sm hover:bg-[#E8C99A] transition"
                   >
-                    View {t.nav.orders}
+                    {t.nav.orders}
                   </button>
                   <button onClick={() => { setCartOpen(false); setCheckoutStep('cart'); setLastConfirmedOrder(null); setShopifyCheckoutUrl(null); setView('marketplace') }} className="w-full bg-[#0F3D2E] text-white rounded-full py-3 font-semibold text-sm">{t.cart.continue}</button>
                 </div>
               </div>
             ) : cart.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                <div className="w-20 h-20 rounded-full bg-[#FFF8E8] border border-[#C9A86A]/15 flex items-center justify-center"><ShoppingBag size={28} className="text-[#C9A86A]/50" /></div>
+                <div className="w-20 h-20 rounded-full bg-[#FFF8E8] dark:bg-[#103024] border border-[#C9A86A]/20 flex items-center justify-center"><ShoppingBag size={28} className="text-[#C9A86A]/60" /></div>
                 <p className="text-sm font-medium mt-4">{t.cart.empty}</p>
-                <p className="text-xs text-[#8B7355] mt-1">{ui.addLeopardLuxury}</p>
-                <button onClick={() => { setCartOpen(false); setView('marketplace') }} className="mt-6 bg-[#0F3D2E] text-white rounded-full px-6 py-2.5 text-sm font-semibold">{t.cart.continue}</button>
+                <p className="text-xs text-[#8B7355] dark:text-[#D4B98A] mt-1">{ui.addLeopardLuxury}</p>
+                <button onClick={() => { setCartOpen(false); setView('marketplace') }} className="mt-6 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full px-6 py-2.5 text-sm font-semibold">{t.cart.continue}</button>
               </div>
             ) : (
               <>
                 <div className="flex-1 overflow-auto p-4 space-y-3">
                   {cart.map(item => (
-                    <div key={item.id} className="bg-white rounded-2xl p-3 flex gap-3 border border-[#C9A86A]/10">
-                      <img src={resolveProductImage(item.image, item.category)} alt={titleFor(item)} className="w-20 h-20 rounded-xl object-cover bg-[#FFF8E8]" />
+                    <div key={item.id} className="bg-white dark:bg-[#103024] rounded-2xl p-3 flex gap-3 border border-[#C9A86A]/15">
+                      <img src={resolveProductImage(item.image, item.category)} alt={titleFor(item)} className="w-20 h-20 rounded-xl object-cover bg-[#FFF8E8] dark:bg-[#081C14]" />
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-semibold leading-tight line-clamp-2">{titleFor(item)}</div>
-                        <div className="text-[11px] text-[#8B7355]">{item.origin}</div>
-                        <div className="text-sm font-bold mt-1">{formatPrice(item.price_thb, currency)}</div>
+                        <div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A]">{item.origin}</div>
+                        <div className="text-sm font-bold mt-1 tabular-nums">{formatPrice(item.price_thb, currency)}</div>
                         <div className="flex items-center gap-2 mt-2">
-                          <button onClick={() => updateQty(item.id, -1)} className="w-7 h-7 rounded-full bg-[#FFF8E8] border border-[#C9A86A]/20 flex items-center justify-center hover:bg-white" aria-label="Decrease quantity"><Minus size={12} /></button>
-                          <span className="text-xs font-bold w-6 text-center">{item.quantity}</span>
+                          <button onClick={() => updateQty(item.id, -1)} className="w-7 h-7 rounded-full bg-[#FFF8E8] dark:bg-[#081C14] border border-[#C9A86A]/25 flex items-center justify-center hover:bg-white dark:hover:bg-[#164232]" aria-label="Decrease quantity"><Minus size={12} /></button>
+                          <span className="text-xs font-bold w-6 text-center tabular-nums">{item.quantity}</span>
                           <button onClick={() => updateQty(item.id, 1)} className="w-7 h-7 rounded-full bg-[#0F3D2E] text-white flex items-center justify-center hover:bg-[#1A5C45]" aria-label="Increase quantity"><Plus size={12} /></button>
-                          <button onClick={() => removeItem(item.id)} className="ml-auto text-[11px] text-red-500 hover:text-red-700 font-medium">{t.cart.remove}</button>
+                          <button onClick={() => removeItem(item.id)} className="ms-auto text-[11px] text-red-500 dark:text-red-400 hover:text-red-700 font-medium">{t.cart.remove}</button>
                         </div>
                       </div>
                     </div>
@@ -1829,55 +1997,55 @@ export default function App() {
 
                   {/* Checkout form */}
                   {checkoutStep !== 'cart' && (
-                    <div className="bg-white rounded-2xl p-4 border border-[#C9A86A]/15 space-y-3">
-                      <h4 className="font-semibold text-sm">Checkout Details</h4>
+                    <div className="bg-white dark:bg-[#103024] rounded-2xl p-4 border border-[#C9A86A]/20 space-y-3">
+                      <h4 className="font-semibold text-sm">{ui.checkoutDetails}</h4>
                       {!user && (
                         <button
                           type="button"
-                          onClick={() => signIn().catch(() => toast('Sign in cancelled'))}
-                          className="w-full bg-[#FFF8E8] border border-[#C9A86A]/30 text-[#0F3D2E] rounded-full py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#FFFBF0]"
+                          onClick={() => signIn().catch(() => toast(ui.signInToCheckoutToast))}
+                          className="w-full bg-[#FFF8E8] dark:bg-[#164232] border border-[#C9A86A]/30 text-[#0F3D2E] dark:text-[#FFF8E7] rounded-full py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#FFFBF0] dark:hover:bg-[#1D523F]"
                         >
-                          <LogIn size={14} className="text-[#C9A86A]" /> Sign in with Google to save order
+                          <LogIn size={14} className="text-[#C9A86A]" /> {ui.signInGoogleSaveOrder}
                         </button>
                       )}
-                      <label className="block text-xs font-medium">Email *<input value={effectiveCheckoutEmail} onChange={e => setEmailOverride(e.target.value)} placeholder="you@email.com" className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" /></label>
-                      <label className="block text-xs font-medium">Shipping Country
-                        <select value={country} onChange={e => setCountry(e.target.value)} className="mt-1 w-full border border-[#C9A86A]/20 rounded-full px-3 py-2.5 text-sm bg-white">
+                      <label className="block text-xs font-medium">{ui.emailRequiredLabel}<input value={effectiveCheckoutEmail} onChange={e => setEmailOverride(e.target.value)} placeholder="you@email.com" className="mt-1 w-full bg-white dark:bg-[#081C14] text-[#0F3D2E] dark:text-[#FFF8E7] border border-[#C9A86A]/25 rounded-full px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C9A86A]/30" /></label>
+                      <label className="block text-xs font-medium">{ui.shippingCountryLabel}
+                        <select value={country} onChange={e => setCountry(e.target.value)} className="mt-1 w-full border border-[#C9A86A]/25 rounded-full px-3 py-2.5 text-sm bg-white dark:bg-[#081C14] text-[#0F3D2E] dark:text-[#FFF8E7]">
                           <option>Thailand</option><option>France</option><option>USA</option><option>UK</option><option>Singapore</option><option>Japan</option><option>UAE</option>
                         </select>
                       </label>
-                      <div className="flex items-center gap-2 text-[11px] text-[#8B7355] bg-[#FFF8E8] rounded-full px-3 py-2 border border-[#C9A86A]/15">
-                        <ShieldCheck size={14} className="text-emerald-600" /> Shopify Checkout • Currency: {currency} • Secure
+                      <div className="flex items-center gap-2 text-[11px] text-[#8B7355] dark:text-[#D4B98A] bg-[#FFF8E8] dark:bg-[#081C14] rounded-full px-3 py-2 border border-[#C9A86A]/20">
+                        <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" /> Shopify • {currency} • {ui.secureLabel}
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="border-t border-[#C9A86A]/15 p-4 bg-white space-y-3">
+                <div className="border-t border-[#C9A86A]/20 p-4 bg-white dark:bg-[#0D281E] space-y-3">
                   <div className="space-y-2 text-sm">
-                    <div className="flex justify-between"><span className="text-[#8B7355]">{t.cart.subtotal}</span><span className="font-semibold">{formatPrice(subtotalTHB, currency)}</span></div>
-                    <div className="flex justify-between text-emerald-700 bg-emerald-50 rounded-full px-3 py-2 border border-emerald-100"><span className="flex items-center gap-1"><Leaf size={12} /> {t.cart.donation}</span><span className="font-bold">{formatPrice(donationTHB, currency)}</span></div>
-                    <div className="flex justify-between font-bold text-base border-t border-[#C9A86A]/15 pt-3"><span>{t.cart.total}</span><span>{formatPrice(subtotalTHB, currency)}</span></div>
-                    <div className="text-[11px] text-[#8B7355] flex items-center gap-1"><Info size={12} /> {ui.donationIncludedShopify}</div>
+                    <div className="flex justify-between"><span className="text-[#8B7355] dark:text-[#D4B98A]">{t.cart.subtotal}</span><span className="font-semibold tabular-nums">{formatPrice(subtotalTHB, currency)}</span></div>
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 rounded-full px-3 py-2 border border-emerald-100 dark:border-emerald-500/30"><span className="flex items-center gap-1"><Leaf size={12} /> {t.cart.donation}</span><span className="font-bold tabular-nums">{formatPrice(donationTHB, currency)}</span></div>
+                    <div className="flex justify-between font-bold text-base border-t border-[#C9A86A]/15 pt-3"><span>{t.cart.total}</span><span className="tabular-nums">{formatPrice(subtotalTHB, currency)}</span></div>
+                    <div className="text-[11px] text-[#8B7355] dark:text-[#D4B98A] flex items-center gap-1"><Info size={12} /> {ui.donationIncludedShopify}</div>
                   </div>
 
                   {checkoutStep === 'cart' ? (
-                    <button onClick={() => setCheckoutStep('details')} className="w-full bg-[#0F3D2E] text-white rounded-full py-3.5 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2">
+                    <button onClick={() => setCheckoutStep('details')} className="w-full bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full py-3.5 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2">
                       {t.cart.checkout} <ChevronRight size={16} />
                     </button>
                   ) : (
                     <div className="space-y-2">
-                      <button onClick={() => handleShopifyCheckout('shopify')} className="w-full bg-[#0F3D2E] text-white rounded-full py-3.5 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md">
-                        <CreditCard size={16} /> Pay {formatPrice(subtotalTHB, currency)} • Shopify
+                      <button onClick={() => handleShopifyCheckout('shopify')} className="w-full bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full py-3.5 font-semibold text-sm hover:bg-[#1A5C45] transition flex items-center justify-center gap-2 shadow-md">
+                        <CreditCard size={16} /> {ui.payWithShopify(formatPrice(subtotalTHB, currency))}
                       </button>
-                      <button onClick={handlePromptPay} className="w-full bg-white border-2 border-[#0F3D2E] text-[#0F3D2E] rounded-full py-3 font-semibold text-sm hover:bg-[#FFFBF0] transition flex items-center justify-center gap-2">
+                      <button onClick={handlePromptPay} className="w-full bg-white dark:bg-[#103024] border-2 border-[#0F3D2E] dark:border-[#C9A86A] text-[#0F3D2E] dark:text-[#FFF8E7] rounded-full py-3 font-semibold text-sm hover:bg-[#FFFBF0] dark:hover:bg-[#164232] transition flex items-center justify-center gap-2">
                         <QrCode size={16} /> PromptPay QR • {formatPrice(subtotalTHB, currency)}
                       </button>
-                      <button onClick={() => setCheckoutStep('cart')} className="w-full text-xs text-[#8B7355] py-2">← Back to bag</button>
+                      <button onClick={() => setCheckoutStep('cart')} className="w-full text-xs text-[#8B7355] dark:text-[#D4B98A] py-2">{ui.backToBag}</button>
                     </div>
                   )}
-                  <div className="flex items-center justify-center gap-3 text-[10px] text-[#8B7355] pt-2">
-                    <span className="flex items-center gap-1"><ShieldCheck size={10} /> Secure</span>
+                  <div className="flex items-center justify-center gap-3 text-[10px] text-[#8B7355] dark:text-[#D4B98A] pt-2">
+                    <span className="flex items-center gap-1"><ShieldCheck size={10} /> {ui.secureLabel}</span>
                     <span>•</span>
                     <span>Shopify</span>
                     <span>•</span>
@@ -1895,11 +2063,11 @@ export default function App() {
       {/* PromptPay Modal */}
       {showPromptPay && promptPayData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-[#0F3D2E]/40 backdrop-blur-sm" onClick={() => setShowPromptPay(false)} />
-          <div className="relative bg-white rounded-[24px] p-6 max-w-sm w-full shadow-2xl border border-[#C9A86A]/20">
+          <div className="absolute inset-0 bg-[#0F3D2E]/40 dark:bg-black/65 backdrop-blur-sm" onClick={() => setShowPromptPay(false)} />
+          <div className="relative bg-white dark:bg-[#0D281E] text-[#0F3D2E] dark:text-[#FFF8E7] rounded-[24px] p-6 max-w-sm w-full shadow-2xl border border-[#C9A86A]/25">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold flex items-center gap-2"><QrCode size={18} className="text-[#0F3D2E]" /> PromptPay QR</h3>
-              <button onClick={() => setShowPromptPay(false)} className="w-8 h-8 rounded-full bg-[#FFF8E8] flex items-center justify-center"><X size={14} /></button>
+              <h3 className="font-semibold flex items-center gap-2"><QrCode size={18} className="text-[#0F3D2E] dark:text-[#C9A86A]" /> {ui.promptPayTitle}</h3>
+              <button onClick={() => setShowPromptPay(false)} className="w-8 h-8 rounded-full bg-[#FFF8E8] dark:bg-[#103024] flex items-center justify-center"><X size={14} /></button>
             </div>
             <div className="bg-[#0F3D2E] rounded-2xl p-4 text-center">
               <div className="bg-white rounded-xl p-4 mx-auto w-fit">
@@ -1916,34 +2084,36 @@ export default function App() {
               <div className="text-[#C9A86A] text-xs font-semibold mt-3">{promptPayData.promptPayId}</div>
               <div className="text-white/70 text-[11px] mt-1">{promptPayData.instructions}</div>
             </div>
-            <div className="mt-4 bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs leading-5">
-              <span className="font-bold">Thai PromptPay EMVCo QR:</span> Scan with Bangkok Bank, KBank, SCB, or any Thai banking app. Expires in 15 minutes.
+            <div className="mt-4 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-500/40 rounded-2xl p-3 text-xs leading-5">
+              <span className="font-bold">{ui.promptPayNoticeTitle}</span> {ui.promptPayNoticeDesc}
             </div>
-            <button onClick={() => { setShowPromptPay(false); void handleShopifyCheckout('promptpay') }} className="w-full mt-4 bg-[#0F3D2E] text-white rounded-full py-3 text-sm font-semibold">I’ve Paid — Confirm Order</button>
+            <button onClick={() => { setShowPromptPay(false); void handleShopifyCheckout('promptpay') }} className="w-full mt-4 bg-[#0F3D2E] text-white border border-[#C9A86A]/35 rounded-full py-3 text-sm font-semibold">{ui.ivePaidConfirmOrder}</button>
           </div>
         </div>
       )}
 
       {/* Toasts */}
-      <div className="fixed top-24 right-4 z-50 space-y-2 pointer-events-none">
+      <div className="fixed top-24 end-4 z-50 space-y-2 pointer-events-none max-w-[calc(100vw-2rem)]">
         {toasts.map((msg, i) => (
-          <div key={i} className="bg-[#0F3D2E] text-white px-4 py-3 rounded-full shadow-xl text-sm font-medium flex items-center gap-2 pointer-events-auto">
-            <span className="w-6 h-6 rounded-full bg-[#C9A86A] flex items-center justify-center text-[#0F3D2E]"><Check size={12} /></span> {msg}
+          <div key={i} className="bg-[#0F3D2E] text-white border border-[#C9A86A]/35 px-4 py-3 rounded-full shadow-xl text-sm font-medium flex items-center gap-2 pointer-events-auto">
+            <span className="w-6 h-6 rounded-full bg-[#C9A86A] flex items-center justify-center text-[#0F3D2E] shrink-0"><Check size={12} /></span>
+            <span className="truncate">{msg}</span>
           </div>
         ))}
       </div>
 
-      {/* Floating Chat with Concierge */}
-      <ConciergeChat lang={lang} isOpen={conciergeOpen} onOpenChange={setConciergeOpen} />
-
-      {/* 100% Responsive iOS 27 Liquid Glass One-Hand Navigation Bar with Back to Top */}
+      {/* Unified Retractable One-Hand Nav + Concierge Chat Hub */}
       <OneHandNavBar
         currentView={view}
         lang={lang}
+        theme={theme}
         wishlistCount={wishlistIds.length}
         cartCount={cartCount}
+        conciergeOpen={conciergeOpen}
+        onConciergeOpenChange={setConciergeOpen}
         onSelectView={(v) => setView(v)}
         onOpenBag={() => setCartOpen(true)}
+        onToggleTheme={toggleTheme}
       />
 
       {/* Footer */}
@@ -1999,7 +2169,7 @@ export default function App() {
                   <button
                     key={s.code}
                     type="button"
-                    onClick={() => toast(`Follow Maison Rosette — ${s.label}`)}
+                    onClick={() => toast(s.label)}
                     className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-[11px] hover:bg-white/15 transition"
                     aria-label={s.label}
                   >
@@ -2023,18 +2193,18 @@ export default function App() {
               {
                 title: ui.helpCol,
                 links: [
-                  { l: 'Shipping & Returns', v: 'legal' as const, tab: 'shipping' as LegalTab },
-                  { l: 'Size Guide', v: 'legal' as const, tab: 'sizing' as LegalTab },
-                  { l: 'Contact Concierge', v: 'concierge' as const },
-                  { l: 'FAQ', v: 'legal' as const, tab: 'faq' as LegalTab },
+                  { l: ui.shippingReturns, v: 'legal' as const, tab: 'shipping' as LegalTab },
+                  { l: ui.sizeGuide, v: 'legal' as const, tab: 'sizing' as LegalTab },
+                  { l: ui.contactConcierge, v: 'concierge' as const },
+                  { l: ui.faqLabel, v: 'legal' as const, tab: 'faq' as LegalTab },
                 ],
               },
               {
                 title: ui.legalCol,
                 links: [
-                  { l: 'Privacy Policy', v: 'legal' as const, tab: 'privacy' as LegalTab },
-                  { l: 'Terms of Service', v: 'legal' as const, tab: 'terms' as LegalTab },
-                  { l: 'Orders & Receipts', v: 'orders' as const },
+                  { l: ui.privacyPolicy, v: 'legal' as const, tab: 'privacy' as LegalTab },
+                  { l: ui.termsService, v: 'legal' as const, tab: 'terms' as LegalTab },
+                  { l: ui.ordersReceipts, v: 'orders' as const },
                 ],
               },
             ].map(col => (
@@ -2056,7 +2226,7 @@ export default function App() {
                           window.scrollTo(0, 0)
                         }
                       }}
-                      className="block text-xs text-white/70 hover:text-white text-left"
+                      className="block text-xs text-white/70 hover:text-white text-start"
                     >
                       {link.l}
                     </button>
@@ -2065,15 +2235,15 @@ export default function App() {
               </div>
             ))}
           </div>
-          <div className="mt-10 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-white/50">
+          <div className="mt-10 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-white/55">
             <span>{t.footer.rights}</span>
-            <span className="flex items-center gap-2">Made with <Heart size={10} fill="#C9A86A" className="text-[#C9A86A]" /> for wild beauty • PWA Ready • Shopify Synced • WCAG AA</span>
+            <span className="flex items-center gap-2 text-center"><Heart size={10} fill="#C9A86A" className="text-[#C9A86A] shrink-0" /> {ui.footerCraftLine}</span>
           </div>
         </div>
       </footer>
 
       {/* PWA install hint + a11y live region */}
-      <div aria-live="polite" className="sr-only">{cartCount} items in bag</div>
+      <div aria-live="polite" className="sr-only">{cartCount}</div>
     </div>
   )
 }
